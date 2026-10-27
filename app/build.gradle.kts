@@ -4,8 +4,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-}
-
 android {
     namespace = "com.nemo.ai"
     compileSdk = 35
