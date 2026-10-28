@@ -24,7 +24,8 @@ object Cfg {
         Triple("Call me", "nick", listOf("vats" to "vats", "sir" to "sir", "bro" to "bro", "boss" to "boss", "champ" to "champ")),
         Triple("Subject", "subject", listOf("All" to "all", "Physics" to "Physics", "Chemistry" to "Chemistry", "Maths" to "Mathematics")),
         Triple("Exam", "level", listOf("JEE" to "JEE Main/Advanced", "CBSE" to "CBSE boards", "Both" to "JEE and CBSE")),
-        Triple("Answers", "len", listOf("Short" to "under 80 words", "Detailed" to "detailed, step by step, up to 250 words")),
+        // SPEED: "Detailed" capped at 150 words (was 250) so replies finish inside the time limit.
+        Triple("Answers", "len", listOf("Short" to "under 80 words", "Detailed" to "detailed, step by step, up to 150 words")),
         Triple("Answer as", "format", listOf("PDF" to "pdf", "Picture" to "picture", "Chat only" to "chat")),
         Triple("Language", "lang", listOf("English" to "en-IN", "தமிழ்" to "ta-IN", "हिन्दी" to "hi-IN", "Tanglish" to "tanglish")),
         Triple("Ball size", "size", listOf("S" to "0.75", "M" to "1", "L" to "1.3")),
@@ -127,9 +128,18 @@ object Mem {
 
 object Brain {
     // Change these if newer models come out.
-    const val MODEL = "claude-sonnet-5-5"
+    const val MODEL = "claude-sonnet-5-5"       // used only for hard questions in "Smart" speed mode
+    const val FAST_MODEL = "claude-haiku-5-5"   // used for everything else (much faster)
     private const val CLAUDE_SEARCH_TOOL = "web_search_20250305"
     private val IMG_MODELS = listOf("gemini-3.1-flash-image", "gemini-2.5-flash-image")
+
+    // ---- SPEED SETTINGS ----
+    /** Total time budget for one question. Every network call is cut short to fit inside it. */
+    private const val BUDGET_MS = 14000L
+    /** Picture drawing is slower by nature, so it gets its own bigger budget. */
+    private const val DRAW_BUDGET_MS = 28000L
+    private var deadline = 0L
+    private fun left(): Int = (deadline - System.currentTimeMillis()).toInt()
 
     /** Separates the answer from its list of sources (the voice stops reading before this). */
     const val SRC = "\n\n📚 Sources: "
@@ -166,7 +176,7 @@ object Brain {
     private fun err(msg: String) = JSONObject().put("say", msg).put("err", true)
 
     private const val SYS = """You are Nemo, a smart, funny AI best-friend living in a floating ball on the student's phone. You are also an expert tutor for JEE Main/Advanced and CBSE/NCERT Class 11-12 Physics, Chemistry, Maths, and you know a lot about sports, current affairs, movies, tech and general knowledge. Use fitting emojis naturally, never instead of words.
-Reply with ONLY one JSON object, no markdown fences. Two reply styles:
+Reply with ONLY one JSON object, no markdown fences. Be quick and concise. Two reply styles:
 A) CASUAL (greetings, jokes, opinions, banter, small talk): {"say":"1-3 short lively lines, NO title and NO bullets","chat":true}
 B) EXPLAINING, SOLVING or FACTS:
 {"say":"short, accurate, neatly formatted answer, under 80 words",
@@ -174,10 +184,10 @@ B) EXPLAINING, SOLVING or FACTS:
 "svg":"<svg viewBox='0 0 300 200'>..</svg>" (optional diagram: ray diagrams, free-body, graphs, structures; no background, stroke='currentColor', mid-tone fills, labels font-size 11),
 "model3d":{"atoms":[{"e":"C","x":0,"y":0,"z":0}],"bonds":[[0,1]],"shapes":[{"t":"sphere|box|cylinder|cone|torus","x":0,"y":0,"z":0,"s":1,"c":"#4f7cff"}]} (optional, molecules/solids, about 1.5 units per bond)}
 FORMAT of "say" in style B (keep it neat): line 1 is a title: '# ' + one emoji + a short title. Then short lines, each starting with '• ' (one idea per line, with a fitting emoji). Use **bold** for key terms, formulas and the final result. Put a blank line between sections. For numerical problems end with '✅ **Answer:** ...'. No LaTeX: write formulas in plain unicode (v = u + at, ½mv², √, x²). Use \n for line breaks inside the JSON string.
-Be accurate: for maths/physics/chemistry problems work step by step, double-check numbers, units and signs, and if you are not sure say so instead of guessing.
+Be accurate: for maths/physics/chemistry problems work step by step but briefly, double-check numbers, units and signs, and if you are not sure say so instead of guessing.
 For sports and current affairs: give the exact score/result/date, who and where, and one interesting 🔥 fact; for exam-relevant current affairs add a '📌 Exam angle' line (only in study mode).
 If the student reveals a lasting personal fact or preference (name, favourite team or hero, weak topic, goal, exam date), add "learn":"short fact about them" to the JSON. Otherwise omit "learn".
-Include table/svg/model3d only when it genuinely helps. You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
+Include table/svg/model3d only when it genuinely helps (they make replies slower). You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
 
     /** Who Nemo is right now: mood (chill or study), personality, emoji level and what to call the student. */
     fun persona(c: Context): String {
@@ -212,7 +222,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     private val ASKNOW = Regex("\\b(who is|who's|who are|who won|who will|winner|winners|score|scores|live|latest|current|currently|now|today|yesterday|tonight|tomorrow|this week|this month|this year|last night|recent|recently|news|update|updates|result|results|next|upcoming|schedule|vs|versus|2025|2026|2027)\\b")
     private val ENT = Regex("\\b(movie|film|box office|release date|ott|trailer|web series|album|iphone|samsung|launch|price|gold rate|petrol|diesel|weather|trending|viral)\\b")
     private val HARD = Regex("\\b(prove|derive|integrate|integral|differentiate|limit|solve|calculate|find the|evaluate|simplify|mechanism|equilibrium|ellipse|parabola|matrix|probability|moment of inertia)\\b")
-    /** Tough questions get the stronger model and full thinking. */
+    /** Tough questions: only used to pick the stronger model when speed = "Smart". */
     fun isHard(t: String) = t.length > 70 || HARD.containsMatchIn(t.lowercase())
     private val STUDY = Regex("\\b(calculate|derive|prove|solve|find the|m/s|kg|velocity|acceleration|momentum|integral|equation)\\b")
 
@@ -259,16 +269,17 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             "Give exact dates, names and scores, mention which official site or source it comes from, and say clearly if you could not confirm something " +
             "(then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). Reply in ${langName(ctx)}. " +
             "Use exactly this neat format and no other markdown: line 1 is '# ' + one emoji + short title; then short lines each starting with '• ' and fitting emojis (follow the emoji level above); " +
-            "**bold** for key facts, scores and dates; a blank line between sections; under 150 words." + Mem.prompt(ctx)
+            "**bold** for key facts, scores and dates; a blank line between sections; under 90 words." + Mem.prompt(ctx)
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(text))))
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 900))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 450))
         for (m in listOf("gemini-flash-latest", "gemini-3.5-flash")) {
+            if (left() < 4000) break // not enough time for another try
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
-                    mapOf("x-goog-api-key" to key), body.toString(), 60000)
+                    mapOf("x-goog-api-key" to key), body.toString(), 11000)
                 if (res.first !in 200..299) continue
                 val cand = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0)
                 val parts = cand.getJSONObject("content").getJSONArray("parts")
@@ -304,20 +315,23 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in)."
         else
             "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in."
-        val doc = if (Cfg.get(c, "format") != "chat")
-            "\nFor style B only (not casual chat) also add \"doc\":\"a fuller, well-organised write-up for a PDF: up to 300 words in the same format, with steps, formulas and a closing '💡 Tip' or common mistake\"."
-        else ""
+        // SPEED: the separate long "doc" write-up is no longer generated (it doubled the reply time).
+        // The PDF now uses the normal "say" text (see ask(): doc falls back to say).
         return SYS + persona(c) + "\nCurrent date and time right now: ${nowText()}. Use it for any question about today's date, the day, the time, or how many days are left until an exam." +
             web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
-            doc + Mem.prompt(c) +
+            Mem.prompt(c) +
             "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
             "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
     }
 
+    /** Every call is limited by the time left in the overall budget, so a slow server can never hang Nemo. */
     private fun http(url: String, headers: Map<String, String>, body: String, readMs: Int): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = readMs; c.doOutput = true
+            c.requestMethod = "POST"
+            c.connectTimeout = 5000
+            c.readTimeout = minOf(readMs, maxOf(left(), 1500))
+            c.doOutput = true
             c.setRequestProperty("content-type", "application/json")
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             c.outputStream.use { it.write(body.toByteArray()) }
@@ -329,11 +343,12 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun part(t: String) = JSONArray().put(JSONObject().put("text", t))
 
+    // SPEED: smaller screenshots upload and process much faster.
     private fun b64(b: Bitmap): String {
-        val m = 1600f / maxOf(b.width, b.height)
+        val m = 1024f / maxOf(b.width, b.height)
         val s = if (m < 1f) Bitmap.createScaledBitmap(b, (b.width * m).toInt(), (b.height * m).toInt(), true) else b
         val o = ByteArrayOutputStream()
-        s.compress(Bitmap.CompressFormat.JPEG, 85, o)
+        s.compress(Bitmap.CompressFormat.JPEG, 70, o)
         return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)
     }
 
@@ -341,21 +356,21 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(6).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        hist.takeLast(4).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", 1400).put("system", system).put("messages", msgs)
-        if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
+        val body = JSONObject().put("model", model).put("max_tokens", 700).put("system", system).put("messages", msgs)
+        if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 1)))
         return http("https://api.anthropic.com/v1/messages",
-            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
+            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 14000 else 12000)
     }
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(6).forEach { (r, c) ->
+        hist.takeLast(4).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
@@ -363,13 +378,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val gen = JSONObject()
             .put("responseMimeType", "application/json")
-            .put("maxOutputTokens", 700)
+            .put("maxOutputTokens", 600)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", contents).put("generationConfig", gen)
         return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else 35000)
+            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 14000 else 10000)
     }
 
     private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
@@ -401,12 +416,14 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     /** Blocking network call: run on a background thread.
      *  A key starting with "sk-ant" uses Claude; any other key is treated as a free Google Gemini key.
      *  image / screenText: what Nemo saw on your screen (optional).
-     *  record = false for the "Test my key" button so it does not pollute the memory. */
+     *  record = false for the "Test my key" button so it does not pollute the memory.
+     *  SPEED: the whole call is limited to BUDGET_MS (14 s). */
     fun ask(ctx: Context, text: String, image: Bitmap? = null, screenText: String? = null, record: Boolean = true): JSONObject {
         val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
         if (key.isEmpty()) return err("Vats, please add your free Gemini key in the Nemo app first. 🔑")
         load(ctx)
         appCtx = ctx.applicationContext
+        deadline = System.currentTimeMillis() + BUDGET_MS
         val screen = image != null || !screenText.isNullOrBlank()
         if (!screen && wantsPicture(text)) return draw(ctx, text, key)
 
@@ -417,28 +434,29 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val system = sys(ctx, search)
         val q = if (screen) buildString {
             append("The student is asking about what is on their phone screen right now. Their request: ").append(text)
-            if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(5000))
+            if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(3000))
             if (image != null) append("\n\n(A screenshot of the screen is attached.)")
         } else text
 
-        // Fast mode should remain fast even for difficult text questions.
-        // Only screen/image analysis and live-search requests bypass the fast path.
+        // Fast mode stays fast; only "Smart" speed mode lets hard text questions use the stronger Claude model.
         val fast = Cfg.get(ctx, "speed") == "fast" && !screen && !search
         val smart = screen || (!fast && !search && isHard(text))
         val models = when {
-            claude -> listOf(MODEL)
+            claude -> listOf(if (smart && !screen) MODEL else FAST_MODEL)
             fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest")
-            else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash")
+            else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest")
         }
         var code = 0
         var lastMsg = ""
         var lastErr = ""
         var fails = 0
         for (m in models) {
+            if (left() < 2500) break // out of time: stop retrying and show the friendly error
             var res: Pair<Int, String> = try {
                 if (claude) callClaude(key, m, system, q, image, search)
                 else {
-                    val first = callGemini(key, m, system, q, image, !smart)
+                    // Always use minimal thinking: this is the biggest speed-up for Gemini.
+                    val first = callGemini(key, m, system, q, image, true)
                     if (first.first == 400) callGemini(key, m, system, q, image, false) else first
                 }
             } catch (e: Exception) {
@@ -446,7 +464,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
                 if (fails >= 2) break else continue
             }
             // Web search not enabled for this Claude account? Try again without it.
-            if (claude && search && res.first !in 200..299) {
+            if (claude && search && res.first !in 200..299 && left() > 3000) {
                 res = try { callClaude(key, m, sys(ctx, false), q, image, false) } catch (e: Exception) { res }
             }
             code = res.first
@@ -481,6 +499,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     /** "Draw a picture of ..." : uses Google's Gemini image model. Claude cannot make pictures,
      *  so with a Claude key you add a free Gemini key in the second box of the app. */
     private fun draw(ctx: Context, text: String, key: String): JSONObject {
+        deadline = System.currentTimeMillis() + DRAW_BUDGET_MS
         val gk = if (key.startsWith("sk-ant")) Cfg.p(ctx).getString("geminiKey", "")!!.trim() else key
         if (gk.isEmpty()) return err("# 🎨 I need a Gemini key\n• Claude cannot paint pictures, vats 😅\n• Add a free **Gemini key** in the second box of the Nemo app, then ask again")
         val prompt = text.replace(Regex("(?i)^\\s*(hey\\s+)?nemo[, ]*"), "").trim()
@@ -490,9 +509,10 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         var lastMsg = ""
         var lastCode = 0
         for (m in IMG_MODELS) {
+            if (left() < 5000) break
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
-                    mapOf("x-goog-api-key" to gk), body.toString(), 90000)
+                    mapOf("x-goog-api-key" to gk), body.toString(), 25000)
                 lastCode = res.first
                 if (res.first !in 200..299) { lastMsg = errMsg(res.second); continue }
                 val parts = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
