@@ -285,7 +285,9 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
                 val full = if (names.isEmpty()) say else say + SRC + names.take(3).joinToString(", ")
                 if (record) addHist(ctx, text, say)
                 return JSONObject().put("say", full).put("doc", full)
-            } catch (e: Exception) { return null }
+            } catch (e: Exception) {
+                continue
+            }
         }
         return null
     }
@@ -339,13 +341,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(10).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        hist.takeLast(6).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", 2400).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", 1400).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -353,7 +355,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(10).forEach { (r, c) ->
+        hist.takeLast(6).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
@@ -361,13 +363,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val gen = JSONObject()
             .put("responseMimeType", "application/json")
-            .put("maxOutputTokens", if (lowThinking) 1200 else 2200)
+            .put("maxOutputTokens", 1000)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", contents).put("generationConfig", gen)
         return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else 22000)
+            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else 35000)
     }
 
     private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
@@ -419,13 +421,11 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             if (image != null) append("\n\n(A screenshot of the screen is attached.)")
         } else text
 
-        // FAST mode must stay fast even for longer or academic questions.
-        // Only screen-reading and live web-search requests need the slower path.
-        val fast = Cfg.get(ctx, "speed") == "fast" && !screen && !search
-        val smart = screen || (!search && isHard(text) && !fast)
+        val smart = screen || (!search && isHard(text))
+        val fast = Cfg.get(ctx, "speed") == "fast" && !smart
         val models = when {
             claude -> listOf(MODEL)
-            fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.1-flash-lite-preview")
+            fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest")
             else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash")
         }
         var code = 0
