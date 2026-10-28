@@ -392,21 +392,30 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 14000 else 10000)
     }
 
-    /** SPEED: ask all Gemini models at the same moment and use whichever answers first. */
+    /** SPEED without hammering the free quota: normally ONE call is made (the first model).
+     *  The backup model is started only if the first one fails (e.g. 429) or is still silent after 5 seconds. */
     private fun callGeminiRace(key: String, models: List<String>, system: String, text: String, img: Bitmap?): Pair<Int, String> {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(models.size)
         try {
             val cs = java.util.concurrent.ExecutorCompletionService<Pair<Int, String>>(pool)
-            models.forEach { m ->
+            fun launch(m: String) {
                 cs.submit(java.util.concurrent.Callable {
                     val first = callGemini(key, m, system, text, img, true)
                     if (first.first == 400) callGemini(key, m, system, text, img, false) else first
                 })
             }
+            var started = 1
+            var pending = 1
+            launch(models[0])
             var last: Pair<Int, String> = 0 to ""
-            repeat(models.size) {
-                val r = try { cs.take().get() } catch (e: Exception) { null }
-                if (r != null) { if (r.first in 200..299) return r; last = r }
+            while (pending > 0) {
+                val f = if (started < models.size) cs.poll(5, java.util.concurrent.TimeUnit.SECONDS) else cs.take()
+                if (f == null) { launch(models[started++]); pending++; continue }
+                pending--
+                val r = try { f.get() } catch (e: Exception) { null }
+                if (r != null && r.first in 200..299) return r
+                if (r != null) last = r
+                if (pending == 0 && started < models.size) { launch(models[started++]); pending++ }
             }
             return last
         } finally { pool.shutdownNow() }
@@ -480,7 +489,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             var res: Pair<Int, String> = try {
                 if (claude) callClaude(key, m, system, q, image, search)
                 else {
-                    // Both Gemini models run in parallel; the first good answer wins.
+                    // One call normally; the backup model is used only if the first fails or is slow.
                     callGeminiRace(key, models, system, q, image)
                 }
             } catch (e: Exception) {
