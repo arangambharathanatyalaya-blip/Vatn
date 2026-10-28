@@ -264,7 +264,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(text))))
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 2000))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 900))
         for (m in listOf("gemini-flash-latest", "gemini-3.5-flash")) {
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
@@ -363,7 +363,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val gen = JSONObject()
             .put("responseMimeType", "application/json")
-            .put("maxOutputTokens", 1000)
+            .put("maxOutputTokens", 700)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
@@ -421,8 +421,10 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             if (image != null) append("\n\n(A screenshot of the screen is attached.)")
         } else text
 
-        val smart = screen || (!search && isHard(text))
-        val fast = Cfg.get(ctx, "speed") == "fast" && !smart
+        // Fast mode should remain fast even for difficult text questions.
+        // Only screen/image analysis and live-search requests bypass the fast path.
+        val fast = Cfg.get(ctx, "speed") == "fast" && !screen && !search
+        val smart = screen || (!fast && !search && isHard(text))
         val models = when {
             claude -> listOf(MODEL)
             fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest")
