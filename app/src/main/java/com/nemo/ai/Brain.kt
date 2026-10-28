@@ -135,7 +135,9 @@ object Brain {
 
     // ---- SPEED SETTINGS ----
     /** Total time budget for one question. Every network call is cut short to fit inside it. */
-    private const val BUDGET_MS = 14000L
+    private const val BUDGET_MS = 20000L
+    /** Questions that need live search or a screenshot are slower, so they get more time. */
+    private const val LONG_BUDGET_MS = 30000L
     /** Picture drawing is slower by nature, so it gets its own bigger budget. */
     private const val DRAW_BUDGET_MS = 28000L
     private var deadline = 0L
@@ -279,7 +281,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             if (left() < 4000) break // not enough time for another try
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
-                    mapOf("x-goog-api-key" to key), body.toString(), 11000)
+                    mapOf("x-goog-api-key" to key), body.toString(), 20000)
                 if (res.first !in 200..299) continue
                 val cand = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0)
                 val parts = cand.getJSONObject("content").getJSONArray("parts")
@@ -334,7 +336,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 5000
+            c.connectTimeout = 8000
             c.readTimeout = minOf(readMs, maxOf(left(), 1500))
             c.doOutput = true
             c.setRequestProperty("content-type", "application/json")
@@ -370,7 +372,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
         val body = JSONObject().put("model", model).put("max_tokens", 700).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 1)))
         return http("https://api.anthropic.com/v1/messages",
-            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 14000 else 12000)
+            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 25000 else 18000)
     }
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
@@ -389,33 +391,39 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", contents).put("generationConfig", gen)
         return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 14000 else 10000)
+            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 20000 else 15000)
     }
 
-    /** SPEED without hammering the free quota: normally ONE call is made (the first model).
-     *  The backup model is started only if the first one fails (e.g. 429) or is still silent after 5 seconds. */
+    /** Models that rejected the "minimal thinking" setting (HTTP 400): we stop sending it, so no wasted retry. */
+    private val noThink = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Normally ONE call (first model). The backup model starts only if the first fails (e.g. 429 / timeout)
+     *  or is still silent after 7 seconds. Errors are returned as (0, "ExceptionName") so the real reason is shown. */
     private fun callGeminiRace(key: String, models: List<String>, system: String, text: String, img: Bitmap?): Pair<Int, String> {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(models.size)
         try {
             val cs = java.util.concurrent.ExecutorCompletionService<Pair<Int, String>>(pool)
             fun launch(m: String) {
-                cs.submit(java.util.concurrent.Callable {
-                    val first = callGemini(key, m, system, text, img, true)
-                    if (first.first == 400) callGemini(key, m, system, text, img, false) else first
+                cs.submit(java.util.concurrent.Callable<Pair<Int, String>> {
+                    try {
+                        val think = !noThink.contains(m)
+                        val first = callGemini(key, m, system, text, img, think)
+                        if (first.first == 400 && think) { noThink.add(m); callGemini(key, m, system, text, img, false) } else first
+                    } catch (e: Exception) { 0 to e.javaClass.simpleName }
                 })
             }
             var started = 1
             var pending = 1
             launch(models[0])
-            var last: Pair<Int, String> = 0 to ""
+            var last: Pair<Int, String> = 0 to "Timeout"
             while (pending > 0) {
-                val f = if (started < models.size) cs.poll(5, java.util.concurrent.TimeUnit.SECONDS) else cs.take()
+                val f = if (started < models.size) cs.poll(7, java.util.concurrent.TimeUnit.SECONDS) else cs.take()
                 if (f == null) { launch(models[started++]); pending++; continue }
                 pending--
                 val r = try { f.get() } catch (e: Exception) { null }
                 if (r != null && r.first in 200..299) return r
                 if (r != null) last = r
-                if (pending == 0 && started < models.size) { launch(models[started++]); pending++ }
+                if (pending == 0 && started < models.size && left() > 3000) { launch(models[started++]); pending++ }
             }
             return last
         } finally { pool.shutdownNow() }
@@ -451,18 +459,18 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
      *  A key starting with "sk-ant" uses Claude; any other key is treated as a free Google Gemini key.
      *  image / screenText: what Nemo saw on your screen (optional).
      *  record = false for the "Test my key" button so it does not pollute the memory.
-     *  SPEED: the whole call is limited to BUDGET_MS (14 s). */
+     *  SPEED: the whole call is limited to BUDGET_MS (20 s; 30 s for search/screen). */
     fun ask(ctx: Context, text: String, image: Bitmap? = null, screenText: String? = null, record: Boolean = true): JSONObject {
         val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
         if (key.isEmpty()) return err("Vats, please add your free Gemini key in the Nemo app first. 🔑")
         load(ctx)
         appCtx = ctx.applicationContext
-        deadline = System.currentTimeMillis() + BUDGET_MS
         val screen = image != null || !screenText.isNullOrBlank()
         if (!screen && wantsPicture(text)) return draw(ctx, text, key)
 
         val claude = key.startsWith("sk-ant")
         val search = !screen && isNews(text)
+        deadline = System.currentTimeMillis() + (if (screen || search) LONG_BUDGET_MS else BUDGET_MS)
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
         val system = sys(ctx, search, text)
@@ -501,6 +509,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
                 res = try { callClaude(key, m, sys(ctx, false, text), q, image, false) } catch (e: Exception) { res }
             }
             code = res.first
+            if (code == 0 && res.second.isNotBlank()) lastErr = res.second
             if (code in 200..299) {
                 try {
                     val j = JSONObject(res.second)
