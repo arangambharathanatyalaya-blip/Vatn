@@ -303,7 +303,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
         return null
     }
 
-    private fun sys(c: Context, search: Boolean): String {
+    private fun sys(c: Context, search: Boolean, text: String = ""): String {
         val subj = Cfg.get(c, "subject").let { if (it == "all") "all subjects" else it }
         val lang = when (Cfg.get(c, "lang")) {
             "ta-IN" -> "Tamil"
@@ -315,13 +315,18 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in)."
         else
             "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in."
+        // SPEED: shorter prompt - quiz / formula-sheet rules are sent only when the student asks for them.
+        val tl = text.lowercase()
+        var extra = ""
+        if (tl.contains("quiz") || tl.contains("mcq") || tl.contains("test me"))
+            extra += "\nThe student wants a quiz/MCQ: add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)."
+        if (tl.startsWith("formula sheet:"))
+            extra += "\nAnswer with a table (Formula | Meaning | When to use) and a one-line say."
         // SPEED: the separate long "doc" write-up is no longer generated (it doubled the reply time).
         // The PDF now uses the normal "say" text (see ask(): doc falls back to say).
         return SYS + persona(c) + "\nCurrent date and time right now: ${nowText()}. Use it for any question about today's date, the day, the time, or how many days are left until an exam." +
             web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
-            Mem.prompt(c) +
-            "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
-            "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
+            Mem.prompt(c) + extra
     }
 
     /** Every call is limited by the time left in the overall budget, so a slow server can never hang Nemo. */
@@ -387,6 +392,26 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 14000 else 10000)
     }
 
+    /** SPEED: ask all Gemini models at the same moment and use whichever answers first. */
+    private fun callGeminiRace(key: String, models: List<String>, system: String, text: String, img: Bitmap?): Pair<Int, String> {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(models.size)
+        try {
+            val cs = java.util.concurrent.ExecutorCompletionService<Pair<Int, String>>(pool)
+            models.forEach { m ->
+                cs.submit(java.util.concurrent.Callable {
+                    val first = callGemini(key, m, system, text, img, true)
+                    if (first.first == 400) callGemini(key, m, system, text, img, false) else first
+                })
+            }
+            var last: Pair<Int, String> = 0 to ""
+            repeat(models.size) {
+                val r = try { cs.take().get() } catch (e: Exception) { null }
+                if (r != null) { if (r.first in 200..299) return r; last = r }
+            }
+            return last
+        } finally { pool.shutdownNow() }
+    }
+
     private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
         val arr = j.getJSONArray("content")
         val sb = StringBuilder()
@@ -431,7 +456,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
         val search = !screen && isNews(text)
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
-        val system = sys(ctx, search)
+        val system = sys(ctx, search, text)
         val q = if (screen) buildString {
             append("The student is asking about what is on their phone screen right now. Their request: ").append(text)
             if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(3000))
@@ -450,14 +475,13 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
         var lastMsg = ""
         var lastErr = ""
         var fails = 0
-        for (m in models) {
+        for (m in (if (claude) models else listOf("race"))) {
             if (left() < 2500) break // out of time: stop retrying and show the friendly error
             var res: Pair<Int, String> = try {
                 if (claude) callClaude(key, m, system, q, image, search)
                 else {
-                    // Always use minimal thinking: this is the biggest speed-up for Gemini.
-                    val first = callGemini(key, m, system, q, image, true)
-                    if (first.first == 400) callGemini(key, m, system, q, image, false) else first
+                    // Both Gemini models run in parallel; the first good answer wins.
+                    callGeminiRace(key, models, system, q, image)
                 }
             } catch (e: Exception) {
                 lastErr = e.javaClass.simpleName; code = 0; fails++
@@ -465,7 +489,7 @@ Include table/svg/model3d only when it genuinely helps (they make replies slower
             }
             // Web search not enabled for this Claude account? Try again without it.
             if (claude && search && res.first !in 200..299 && left() > 3000) {
-                res = try { callClaude(key, m, sys(ctx, false), q, image, false) } catch (e: Exception) { res }
+                res = try { callClaude(key, m, sys(ctx, false, text), q, image, false) } catch (e: Exception) { res }
             }
             code = res.first
             if (code in 200..299) {
