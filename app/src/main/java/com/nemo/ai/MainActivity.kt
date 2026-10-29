@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.Manifest
@@ -5,86 +6,194 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.widget.*
 
 class MainActivity : Activity() {
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+
         val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((24 * dp).toInt(), (32 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt())
+            setPadding(d(24), d(32), d(24), d(24))
         }
-        setContentView(ScrollView(this).apply { addView(root) })
-        root.addView(TextView(this).apply { text = "Nemo"; textSize = 30f })
-        root.addView(TextView(this).apply {
-            text = "Your floating buddy 😎 Do the steps below once, then press Start. " +
-                "Long-press the ball for options; say \"Nemo, ...\" to ask. " +
-                "Try: \"Nemo, solve this\" (reads your screen), \"Nemo, draw a picture of ...\", " +
-                "\"Nemo, remember that ...\", \"Nemo, latest NTA news\". " +
-                "Nemo stays in chill mode until you say \"I am going to study\"; say \"I am done studying\" to relax again."
-            setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
+
+        setContentView(ScrollView(this).apply {
+            addView(root)
         })
+
+        root.addView(TextView(this).apply {
+            text = "Nemo"
+            textSize = 30f
+        })
+
+        root.addView(TextView(this).apply {
+            text = "Your floating buddy 😎\n\n" +
+                "Allow display over other apps, then press Start.\n\n" +
+                "Long-press the ball for options. You can type questions " +
+                "even if your microphone does not work.\n\n" +
+                "Try: \"Nemo, solve this\", \"Nemo, draw a picture of ...\", " +
+                "\"Nemo, remember that ...\", or \"Nemo, latest NTA news\".\n\n" +
+                "Nemo stays in chill mode until you say \"I am going to study\"."
+            setPadding(0, d(8), 0, d(16))
+        })
+
+        val prefs = Cfg.p(this)
+
         val key = EditText(this).apply {
-            hint = "Claude key (sk-ant-...) or free Gemini key (AIza...)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(Cfg.p(this@MainActivity).getString("apiKey", ""))
+            hint = "Claude key (sk-ant-...) or Gemini key (AIza...)"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("apiKey", ""))
         }
         root.addView(key)
+
         key.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { Cfg.p(this@MainActivity).edit().putString("apiKey", s.toString().trim()).apply() }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                prefs.edit().putString("apiKey", s.toString().trim()).apply()
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, n: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, before: Int, count: Int) {}
         })
+
         val key2 = EditText(this).apply {
-            hint = "Gemini key for pictures (only if the box above is a Claude key)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(Cfg.p(this@MainActivity).getString("geminiKey", ""))
+            hint = "Optional Gemini key for pictures"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("geminiKey", ""))
         }
         root.addView(key2)
+
         key2.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { Cfg.p(this@MainActivity).edit().putString("geminiKey", s.toString().trim()).apply() }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                prefs.edit().putString("geminiKey", s.toString().trim()).apply()
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, n: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, before: Int, count: Int) {}
         })
-        fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
-        root.addView(btn("1.  Allow display over other apps") {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+
+        fun btn(title: String, action: () -> Unit) =
+            Button(this).apply {
+                text = title
+                setOnClickListener { action() }
+            }
+
+        root.addView(btn("1. Allow display over other apps") {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
         })
-        root.addView(btn("2.  Allow microphone & notifications") {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+
+        root.addView(btn("2. Optional: microphone & notifications") {
+            val permissions = mutableListOf<String>()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                permissions.add(Manifest.permission.RECORD_AUDIO)
+            }
+
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+
+            if (permissions.isNotEmpty()) {
+                requestPermissions(permissions.toTypedArray(), 1)
+            } else {
+                toast("Permissions already granted")
+            }
         })
-        root.addView(btn("3.  Start Nemo") {
-            Cfg.p(this).edit().putString("apiKey", key.text.toString().trim()).putString("geminiKey", key2.text.toString().trim()).apply()
-            if (!Settings.canDrawOverlays(this)) { toast("Please do step 1 first"); return@btn }
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { toast("Please do step 2 first"); return@btn }
-            startForegroundService(Intent(this, OverlayService::class.java))
-            moveTaskToBack(true)
+
+        root.addView(btn("3. Start Nemo 🚀") {
+            prefs.edit()
+                .putString("apiKey", key.text.toString().trim())
+                .putString("geminiKey", key2.text.toString().trim())
+                .apply()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                !Settings.canDrawOverlays(this)
+            ) {
+                toast("Please allow display over other apps first")
+                return@btn
+            }
+
+            try {
+                val serviceIntent =
+                    Intent(this, OverlayService::class.java)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent)
+                } else {
+                    startService(serviceIntent)
+                }
+
+                moveTaskToBack(true)
+            } catch (e: Exception) {
+                toast("Could not start Nemo: ${e.localizedMessage ?: "Check app setup"}")
+            }
         })
-        root.addView(btn("4.  (Optional) Let Nemo read my screen") {
+
+        root.addView(btn("4. Optional: enable screen reading") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
+
         root.addView(TextView(this).apply {
-            text = "In Accessibility, open Nemo and switch it on. Nemo only looks at the screen when you ask. " +
-                "If the switch is greyed out: Settings > Apps > Nemo > the three dots > Allow restricted settings."
+            text = "In Accessibility, enable Nemo if available. " +
+                "Screen reading works only when its accessibility service " +
+                "is correctly configured."
             textSize = 12f
-            setPadding(0, 0, 0, (8 * dp).toInt())
+            setPadding(0, 0, 0, d(8))
         })
+
         root.addView(btn("📄 PDF from my own notes") {
             startActivity(Intent(this, PdfGeneratorActivity::class.java))
         })
-        root.addView(btn("Test my key") {
-            toast("Testing...")
+
+        root.addView(btn("Test my AI key") {
+            toast("Testing Nemo's AI connection...")
+
             Thread {
-                val o = Brain.ask(this, "Say hello in five words.", record = false)
-                runOnUiThread { Toast.makeText(this, o.optString("say").replace(Regex("[#*•]"), ""), Toast.LENGTH_LONG).show() }
+                val result = try {
+                    Brain.ask(this, "Say hello in five words.", record = false)
+                } catch (e: Exception) {
+                    org.json.JSONObject().put(
+                        "say",
+                        "Connection failed: ${e.localizedMessage ?: "Unknown error"}"
+                    )
+                }
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        result.optString("say", "No response received"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }.start()
         })
-        root.addView(btn("Stop Nemo") { startService(Intent(this, OverlayService::class.java).setAction("STOP")) })
+
+        root.addView(btn("Stop Nemo") {
+            startService(
+                Intent(this, OverlayService::class.java).setAction("STOP")
+            )
+        })
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
 }
