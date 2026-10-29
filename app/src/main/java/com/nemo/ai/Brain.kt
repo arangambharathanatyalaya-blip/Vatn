@@ -264,7 +264,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(text))))
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 2000))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 1000))
         for (m in listOf("gemini-flash-latest", "gemini-3.5-flash")) {
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
@@ -315,7 +315,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     private fun http(url: String, headers: Map<String, String>, body: String, readMs: Int): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = readMs; c.doOutput = true
+            c.requestMethod = "POST"; c.connectTimeout = 5000; c.readTimeout = readMs; c.doOutput = true
             c.setRequestProperty("content-type", "application/json")
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             c.outputStream.use { it.write(body.toByteArray()) }
@@ -339,13 +339,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(10).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        hist.takeLast(4).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", 2400).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", 1200).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -353,13 +353,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(10).forEach { (r, c) ->
+        hist.takeLast(4).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
         if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
         contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 3000)
+        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 1200)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
@@ -421,7 +421,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val fast = Cfg.get(ctx, "speed") == "fast" && !smart
         val models = when {
             claude -> listOf(MODEL)
-            fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.1-flash-lite-preview")
+            fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest")
             else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash")
         }
         var code = 0
@@ -429,34 +429,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         var lastErr = ""
         var fails = 0
         for (m in models) {
-            // Retry temporary overloads (especially HTTP 503) briefly, then move to the next model.
-            // This keeps normal answers fast while making transient provider spikes less disruptive.
-            var attempt = 0
-            var res: Pair<Int, String> = 0 to ""
-            while (attempt < 3) {
-                res = try {
-                    if (claude) callClaude(key, m, system, q, image, search)
-                    else {
-                        val first = callGemini(key, m, system, q, image, !smart)
-                        if (first.first == 400) callGemini(key, m, system, q, image, false) else first
-                    }
-                } catch (e: Exception) {
-                    lastErr = e.javaClass.simpleName
-                    code = 0
-                    fails++
-                    0 to ""
+            var res: Pair<Int, String> = try {
+                if (claude) callClaude(key, m, system, q, image, search)
+                else {
+                    callGemini(key, m, system, q, image, !smart)
                 }
-                code = res.first
-                if (code !in setOf(429, 500, 502, 503, 504)) break
-                attempt++
-                if (attempt < 3) {
-                    try { Thread.sleep(if (attempt == 1) 700L else 1400L) } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        break
-                    }
-                }
-            }
-            if (res.first == 0 && lastErr.isNotEmpty()) {
+            } catch (e: Exception) {
+                lastErr = e.javaClass.simpleName; code = 0; fails++
                 if (fails >= 2) break else continue
             }
             // Web search not enabled for this Claude account? Try again without it.
@@ -486,10 +465,8 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             if (lastMsg.isEmpty() || code != 404) lastMsg = msg
         }
         return err(when {
-            code == 0 -> "Sorry vats, I couldn't connect to the AI service ($lastErr). Check your internet and try again. 🌐"
-            code == 429 -> "The AI service is busy or your key has reached its request limit, vats 😅 Wait a little and try again."
-            code == 503 || code == 502 || code == 504 -> "Sorry vats, the AI service is overloaded right now (error $code). I tried again automatically, but it is still busy. Please try again shortly. ⏳"
-            code == 500 -> "Sorry vats, the AI service had a temporary server error. Please try again shortly. ⏳"
+            code == 0 -> "Sorry vats, the AI is too slow right now ($lastErr). ⏳ Please try again in a moment."
+            code == 429 -> "Too many questions too fast, vats 😅 Please wait a minute and ask again."
             else -> "Sorry vats, error $code. ${lastMsg.take(180)}"
         })
     }
