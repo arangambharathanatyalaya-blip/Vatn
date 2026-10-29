@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.SocketTimeoutException
 
 object Cfg {
     fun p(c: Context): SharedPreferences =
@@ -287,8 +288,8 @@ CBSE SYLLABUS RULES: For CBSE exams held in 2027, interpret "2027 syllabus" as t
 
         try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 7000
-            connection.readTimeout = minOf(readMs, 30000)
+            connection.connectTimeout = 5000
+            connection.readTimeout = minOf(readMs, 20000)
             connection.doOutput = true
             connection.setRequestProperty("content-type", "application/json")
 
@@ -628,10 +629,10 @@ Requirements:
                     callClaude(key, model, system, text)
                 } else {
                     val first = callGemini(
-                        key, model, system, text, true
+                        key, model, system, text, true, maxTokens = 1000
                     )
                     if (first.first == 400) {
-                        callGemini(key, model, system, text, false)
+                        callGemini(key, model, system, text, false, maxTokens = 1000)
                     } else {
                         first
                     }
@@ -639,6 +640,13 @@ Requirements:
             } catch (e: Exception) {
                 lastError = e.javaClass.simpleName
                 code = 0
+                // A timeout or network failure will usually affect every model.
+                // Stop here instead of making a second slow request.
+                if (e is SocketTimeoutException ||
+                    e is java.net.UnknownHostException ||
+                    e is java.net.ConnectException ||
+                    e is java.io.IOException
+                ) break
                 continue
             }
 
