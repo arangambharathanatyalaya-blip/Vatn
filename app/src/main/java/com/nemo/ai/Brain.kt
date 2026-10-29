@@ -339,13 +339,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(4).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        hist.takeLast(2).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", 1200).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", 300).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -353,13 +353,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(4).forEach { (r, c) ->
+        hist.takeLast(2).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
         if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
         contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 1200)
+        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 300)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
