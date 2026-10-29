@@ -365,7 +365,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", contents).put("generationConfig", gen)
         return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else 35000)
+            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else if (lowThinking) 18000 else 35000)
     }
 
     private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
@@ -421,7 +421,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val fast = Cfg.get(ctx, "speed") == "fast" && !smart
         val models = when {
             claude -> listOf(MODEL)
-            fast -> listOf("gemini-flash-lite-latest", "gemini-flash-latest")
+            fast -> listOf("gemini-flash-lite-latest")
             else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash")
         }
         var code = 0
