@@ -1105,6 +1105,18 @@ class OverlayService : Service() {
             return
         }
 
+        if (ClassSchedule.wantsLogin(text)) {
+            render(text, JSONObject().put("say", "# 🔑 Vedantu login\n• Log in on the page that opens, then tap **Done**\n• After that just ask me about your classes 😎").put("err", true))
+            speak("Log in to Vedantu, then tap done.")
+            ClassSchedule.openLogin(this)
+            return
+        }
+        if (ClassSchedule.wants(text)) {
+            if (busy) return
+            askClasses(text)
+            return
+        }
+
         if (handleTimerCommand(text)) return
 
         ClockTalk.answer(text)?.let {
@@ -1122,6 +1134,42 @@ class OverlayService : Service() {
         }
 
         runAsk(text, null, null)
+    }
+
+    /** "When is my next class?" : reads the Vedantu schedule page, then answers from it. */
+    private fun askClasses(text: String) {
+        busy = true
+        setState(2)
+        render(text, JSONObject().put("thinking", true))
+
+        ClassSchedule.load(this) { res ->
+            if (res == null || res.needsLogin) {
+                busy = false
+                setState(0)
+                val m = if (res == null)
+                    "# 😕 Could not load the schedule\n• Check your internet and try again, vats"
+                else
+                    "# 🔑 Please log in to Vedantu\n• I am opening the page, log in once and tap **Done**\n• Then ask me again 🙌"
+                render(text, JSONObject().put("say", m).put("err", true))
+                speak(if (res == null) "I could not load the schedule." else "Please log in to Vedantu first.")
+                if (res != null) ClassSchedule.openLogin(this)
+                return@load
+            }
+            Brain.classData = res.text
+            Thread {
+                val o = Brain.ask(this@OverlayService, text)
+                Brain.classData = ""
+                if (!o.optBoolean("err", false)) {
+                    try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+                }
+                h.post {
+                    busy = false
+                    setState(0)
+                    render(text, o)
+                    speak(o.optString("say").substringBefore(Brain.SRC))
+                }
+            }.start()
+        }
     }
 
     private fun runAsk(text: String, img: Bitmap?, scr: String?) {
