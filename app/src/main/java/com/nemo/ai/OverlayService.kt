@@ -1142,16 +1142,16 @@ class OverlayService : Service() {
         setState(2)
         render(text, JSONObject().put("thinking", true))
 
-        ClassSchedule.load(this) { res ->
+        ClassSchedule.load(this, text) { res ->
             if (res == null || res.needsLogin) {
                 busy = false
                 setState(0)
                 val m = if (res == null)
-                    "# 😕 Could not load the schedule\n• Check your internet and try again, vats"
+                    "# 😕 Could not load Vedantu\n• Check your internet and try again, vats"
                 else
                     "# 🔑 Please log in to Vedantu\n• I am opening the page, log in once and tap **Done**\n• Then ask me again 🙌"
                 render(text, JSONObject().put("say", m).put("err", true))
-                speak(if (res == null) "I could not load the schedule." else "Please log in to Vedantu first.")
+                speak(if (res == null) "I could not load Vedantu." else "Please log in to Vedantu first.")
                 if (res != null) ClassSchedule.openLogin(this)
                 return@load
             }
