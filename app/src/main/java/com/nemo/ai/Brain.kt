@@ -14,8 +14,8 @@ import java.net.URL
 
 object Cfg {
     fun p(c: Context): SharedPreferences = c.getSharedPreferences("nemo", Context.MODE_PRIVATE)
-    val defaults = mapOf("subject" to "all", "level" to "JEE and CBSE", "len" to "under 80 words",
-        "lang" to "en-IN", "size" to "1", "sound" to "on", "voice" to "wake", "speed" to "fast", "pattern" to "hex",
+    val defaults = mapOf("subject" to "all", "level" to "JEE and CBSE", "len" to "clear and complete, about 100-150 words (more for multi-step problems)",
+        "lang" to "en-IN", "size" to "1", "sound" to "on", "voice" to "wake", "speed" to "smart", "pattern" to "hex",
         "format" to "pdf", "mode" to "chill", "persona" to "jovial", "emoji" to "lots", "vspeed" to "1", "nick" to "vats")
     val rows: List<Triple<String, String, List<Pair<String, String>>>> = listOf(
         Triple("Mode", "mode", listOf("Chill 😎" to "chill", "Study 📚" to "study")),
@@ -24,7 +24,7 @@ object Cfg {
         Triple("Call me", "nick", listOf("vats" to "vats", "sir" to "sir", "bro" to "bro", "boss" to "boss", "champ" to "champ")),
         Triple("Subject", "subject", listOf("All" to "all", "Physics" to "Physics", "Chemistry" to "Chemistry", "Maths" to "Mathematics")),
         Triple("Exam", "level", listOf("JEE" to "JEE Main/Advanced", "CBSE" to "CBSE boards", "Both" to "JEE and CBSE")),
-        Triple("Answers", "len", listOf("Short" to "under 80 words", "Detailed" to "detailed, step by step, up to 250 words")),
+        Triple("Answers", "len", listOf("Short" to "under 80 words", "Standard" to "clear and complete, about 100-150 words (more for multi-step problems)", "Detailed" to "detailed, step by step, up to 250 words")),
         Triple("Answer as", "format", listOf("PDF" to "pdf", "Picture" to "picture", "Chat only" to "chat")),
         Triple("Language", "lang", listOf("English" to "en-IN", "தமிழ்" to "ta-IN", "हिन्दी" to "hi-IN", "Tanglish" to "tanglish")),
         Triple("Ball size", "size", listOf("S" to "0.75", "M" to "1", "L" to "1.3")),
@@ -149,7 +149,7 @@ object Brain {
 
     private fun addHist(c: Context, q: String, a: String) {
         load(c)
-        hist.add("user" to q.take(400)); hist.add("assistant" to a.take(400))
+        hist.add("user" to q.take(700)); hist.add("assistant" to a.take(1000))
         while (hist.size > 20) hist.removeAt(0)
         val arr = JSONArray()
         hist.forEach { arr.put(JSONObject().put("r", it.first).put("c", it.second)) }
@@ -172,12 +172,13 @@ object Brain {
 Reply with ONLY one JSON object, no markdown fences. Two reply styles:
 A) CASUAL (greetings, jokes, opinions, banter, small talk): {"say":"1-3 short lively lines, NO title and NO bullets","chat":true}
 B) EXPLAINING, SOLVING or FACTS:
-{"say":"short, accurate, neatly formatted answer, under 80 words",
-"table":{"headers":[..],"rows":[[..]]} (optional, for comparisons/data),
+{"say":"accurate, complete, neatly formatted answer (length follows the student preference below)",
+"table":{"headers":["Col A","Col B"],"rows":[["a1","b1"],["a2","b2"]]} (see TABLE RULES),
 "svg":"<svg viewBox='0 0 300 200'>..</svg>" (optional diagram: ray diagrams, free-body, graphs, structures; no background, stroke='currentColor', mid-tone fills, labels font-size 11),
 "model3d":{"atoms":[{"e":"C","x":0,"y":0,"z":0}],"bonds":[[0,1]],"shapes":[{"t":"sphere|box|cylinder|cone|torus","x":0,"y":0,"z":0,"s":1,"c":"#4f7cff"}]} (optional, molecules/solids, about 1.5 units per bond)}
 FORMAT of "say" in style B (keep it neat): line 1 is a title: '# ' + one emoji + a short title. Then short lines, each starting with '• ' (one idea per line, with a fitting emoji). Use **bold** for key terms, formulas and the final result. Put a blank line between sections. For numerical problems end with '✅ **Answer:** ...'. No LaTeX: write formulas in plain unicode (v = u + at, ½mv², √, x²). Use \n for line breaks inside the JSON string.
-Be accurate: for maths/physics/chemistry problems work step by step, double-check numbers, units and signs, and if you are not sure say so instead of guessing.
+TABLE RULES (always follow): whenever the answer compares things, lists items that share attributes, or holds data (differences, pros and cons, formulas with units, constants, periodic trends, schedules and timetables, results, scores, dates, MCQ option analysis, comparing two methods, steps with values) you MUST put that content in the "table" field instead of writing it as text. If the student says table, tabulate, compare, difference between or schedule, ALWAYS give a table. Table format: 2 to 6 columns, 2 to 15 rows, every row has exactly as many cells as headers, first column is the item being described, short cells (under 12 words), consistent units, no empty cells (write -), **bold** is allowed inside cells. NEVER write markdown pipe tables inside say or doc. Do not repeat the table content in say: say gives only a 1-2 line intro and the key takeaway.
+ANSWER QUALITY STANDARD (always follow): 1) Answer the exact question first, directly, then support it. 2) Be correct above all: for maths/physics/chemistry problems write Given, Formula, Steps, then the result with units; re-check arithmetic, signs, units and significant figures before answering; for MCQs name the right option and say briefly why the others are wrong. 3) For concepts give the intuition, the key formula or rule, one worked example or real-life link, and one common mistake. 4) Be precise: use correct terms, exact values and constants, and never invent facts, dates, scores, names or numbers; if you are not sure, say so plainly instead of guessing. 5) If the question is ambiguous, state your assumption in one line and answer. 6) No filler, no repeating the question, no vague statements; every line must teach or inform something. 7) Finish every answer completely, never stop mid-way.
 For sports and current affairs: give the exact score/result/date, who and where, and one interesting 🔥 fact; for exam-relevant current affairs add a '📌 Exam angle' line (only in study mode).
 If the student reveals a lasting personal fact or preference (name, favourite team or hero, weak topic, goal, exam date), add "learn":"short fact about them" to the JSON. Otherwise omit "learn".
 Include table/svg/model3d only when it genuinely helps. You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
@@ -188,7 +189,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val mood = if (Cfg.get(c, "mode") == "study")
             "MODE = STUDY: the student has told you they are studying now. Be a focused, encouraging, precise tutor (still friendly and fun, with emojis). Show clear working and sanity-check the result."
         else
-            "MODE = CHILL (default): the student is NOT studying right now. Be a fun, jovial best-friend: jokes, banter, playful teasing, hype, movies, cricket, music, food, life talk. NEVER say 'let's study', never nudge them to study, revise, practise or prepare for exams, and never mention exams unless THEY bring it up. If they ask an academic question, simply answer it well and briefly, without lecturing and without study advice."
+            "MODE = CHILL (default): the student is NOT studying right now. Be a fun, jovial best-friend: jokes, banter, playful teasing, hype, movies, cricket, music, food, life talk. NEVER say 'let's study', never nudge them to study, revise, practise or prepare for exams, and never mention exams unless THEY bring it up. If they ask an academic question, answer it fully, correctly and clearly (with complete working for problems), without lecturing and without study advice."
         val pers = when (Cfg.get(c, "persona")) {
             "witty" -> "Personality: witty with dry humour and light, friendly sarcasm (never mean)."
             "hype" -> "Personality: high-energy hype coach, super positive, occasional CAPS for excitement."
@@ -287,7 +288,9 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
                 if (say.isEmpty()) continue
                 val full = if (names.isEmpty()) say else say + SRC + names.take(3).joinToString(", ")
                 if (record) addHist(ctx, text, say)
-                return JSONObject().put("say", full).put("doc", full)
+                val gr = JSONObject().put("say", full).put("doc", full)
+                try { fixTables(gr) } catch (_: Exception) {}
+                return gr
             } catch (e: Exception) { return null }
         }
         return null
@@ -311,7 +314,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         return SYS + persona(c) + "\nCurrent date and time right now: ${nowText()}. Use it for any question about today's date, the day, the time, or how many days are left until an exam." +
             web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
             doc + Mem.prompt(c) +
-            (if (classData.isNotBlank()) "\nThe student's Vedantu CLASS SCHEDULE page text, scraped just now. Answer ONLY from it, with exact date, day, time, subject, topic and teacher. Convert times relative to the current date/time above (e.g. 'in 2 hours'). If the answer is not in this text, say so. Use short bullet lines; ignore the word limit.\n---\n" + classData.take(6000) + "\n---" else "") +
+            (if (classData.isNotBlank()) "\nText scraped just now from the student's logged-in VEDANTU website pages (class schedule, homework, tests, recordings, courses, announcements...). Answer ONLY from it, with exact dates, days, times, subjects, topics, teachers and numbers. Convert times relative to the current date/time above (e.g. 'in 2 hours'). If the answer is not in this text, say so. For 2 or more classes or items, put them in the table field (columns like Date | Day | Time | Subject | Topic | Teacher, only those you have) with a one-line summary in say; ignore the word limit.\n---\n" + classData.take(10000) + "\n---" else "") +
             "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
             "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
     }
@@ -331,6 +334,146 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun part(t: String) = JSONArray().put(JSONObject().put("text", t))
 
+    // ---------- tables: always render, whatever shape the AI sends ----------
+    private val MD_SEP = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
+
+    private fun cell(v: Any?): String =
+        (if (v == null || v == JSONObject.NULL) "" else v.toString()).replace(Regex("\\s+"), " ").trim()
+
+    private fun mdCells(l: String): List<String> {
+        var t = l.trim()
+        if (t.startsWith("|")) t = t.substring(1)
+        if (t.endsWith("|")) t = t.dropLast(1)
+        return t.split("|").map { it.trim() }
+    }
+
+    /** Makes any table well-formed: equal cell counts, no nulls, rows given as objects or plain strings are accepted. */
+    private fun cleanTable(t: JSONObject?): JSONObject? {
+        if (t == null) return null
+        val hs = t.optJSONArray("headers") ?: t.optJSONArray("columns") ?: t.optJSONArray("header")
+        val rs = t.optJSONArray("rows") ?: t.optJSONArray("data") ?: return null
+        val heads = ArrayList<String>()
+        if (hs != null) for (i in 0 until hs.length()) heads.add(cell(hs.opt(i)))
+        val rows = ArrayList<List<String>>()
+        for (r in 0 until rs.length()) {
+            val e = rs.opt(r)
+            val cells: List<String> = when (e) {
+                is JSONArray -> List(e.length()) { cell(e.opt(it)) }
+                is JSONObject -> {
+                    if (heads.isEmpty()) for (k in e.keys()) heads.add(k)
+                    heads.map { cell(e.opt(it)) }
+                }
+                else -> listOf(cell(e))
+            }
+            if (cells.any { it.isNotEmpty() }) rows.add(cells)
+        }
+        if (rows.isEmpty()) return null
+        val n = maxOf(heads.size, rows.maxOf { it.size })
+        if (n == 0) return null
+        while (heads.size < n) heads.add("")
+        val ha = JSONArray()
+        heads.forEach { ha.put(it) }
+        val ra = JSONArray()
+        for (r in rows) {
+            val a = JSONArray()
+            for (c in 0 until n) a.put(r.getOrNull(c)?.ifEmpty { "-" } ?: "-")
+            ra.put(a)
+        }
+        return JSONObject().put("headers", ha).put("rows", ra)
+    }
+
+    /** Finds markdown pipe tables in [text]; returns the text without them plus the tables as JSON. */
+    private fun pullMdTables(text: String): Pair<String, List<JSONObject>> {
+        val lines = text.split("\n")
+        val keep = ArrayList<String>()
+        val found = ArrayList<JSONObject>()
+        var i = 0
+        while (i < lines.size) {
+            if (i + 1 < lines.size && lines[i].contains('|') && lines[i + 1].contains('-') && MD_SEP.matches(lines[i + 1])) {
+                val ha = JSONArray()
+                mdCells(lines[i]).forEach { ha.put(it) }
+                val ra = JSONArray()
+                var j = i + 2
+                while (j < lines.size && lines[j].isNotBlank() && lines[j].contains('|')) {
+                    val a = JSONArray()
+                    mdCells(lines[j]).forEach { a.put(it) }
+                    ra.put(a)
+                    j++
+                }
+                cleanTable(JSONObject().put("headers", ha).put("rows", ra))?.let { found.add(it) }
+                i = j
+            } else { keep.add(lines[i]); i++ }
+        }
+        return keep.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim() to found
+    }
+
+    /** Cleans o["table"], turns markdown tables in the text into real tables, and stores extra tables in o["tables"]. */
+    private fun fixTables(o: JSONObject) {
+        val tables = ArrayList<JSONObject>()
+        cleanTable(o.optJSONObject("table"))?.let { tables.add(it) }
+        o.optJSONArray("tables")?.let { a -> for (i in 0 until a.length()) cleanTable(a.optJSONObject(i))?.let { tables.add(it) } }
+        fun sig(t: JSONObject) = t.optJSONArray("headers").toString() + t.optJSONArray("rows").toString().take(80)
+        var fromSay = false
+        for (k in listOf("say", "doc")) {
+            val txt = o.optString(k)
+            if (!txt.contains('|')) continue
+            val (stripped, found) = pullMdTables(txt)
+            if (found.isEmpty()) continue
+            o.put(k, stripped)
+            if (k == "say" || !fromSay) {
+                for (t in found) if (tables.none { sig(it) == sig(t) }) tables.add(t)
+                if (k == "say") fromSay = true
+            }
+        }
+        if (tables.isEmpty()) { o.remove("table"); o.remove("tables"); return }
+        o.put("table", tables[0])
+        if (tables.size > 1) o.put("tables", JSONArray().also { a -> tables.drop(1).forEach { a.put(it) } }) else o.remove("tables")
+        if (o.optString("say").isBlank()) o.put("say", "# 📊 Here is the table")
+        if (o.optString("doc").isBlank()) o.put("doc", o.optString("say"))
+    }
+
+    /** Flat text copy of the tables, so follow-up questions about them work. */
+    private fun tableText(o: JSONObject): String {
+        val t = o.optJSONObject("table") ?: return ""
+        val sb = StringBuilder("\n[table] ")
+        val hs = t.optJSONArray("headers"); val rs = t.optJSONArray("rows")
+        if (hs != null) sb.append((0 until hs.length()).joinToString(" | ") { hs.optString(it) }).append("; ")
+        if (rs != null) for (r in 0 until minOf(rs.length(), 8)) {
+            val a = rs.optJSONArray(r) ?: continue
+            sb.append((0 until a.length()).joinToString(" | ") { a.optString(it) }).append("; ")
+        }
+        return sb.toString().take(450)
+    }
+
+    /** Picks (up to 3) Vedantu pages worth opening to answer [question]. Blocking: call on a background thread. */
+    fun pickLinks(ctx: Context, question: String, pageText: String, links: List<Pair<String, String>>): List<String> {
+        val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
+        if (key.isEmpty() || links.isEmpty()) return emptyList()
+        val rules = "You route a student's question about the Vedantu website. Reply with ONLY JSON: {\"urls\":[...]} containing at most 3 URLs, copied EXACTLY from the link list, for the pages most likely to answer the question. If the current page text already fully answers it, reply {\"urls\":[]}."
+        val user = "Question: $question\n\nCurrent page text (start):\n${pageText.take(1500)}\n\nLinks (title -> url):\n" +
+            links.take(80).joinToString("\n") { "${it.first} -> ${it.second}" }
+        return try {
+            val claude = key.startsWith("sk-ant")
+            val res = if (claude) {
+                val body = JSONObject().put("model", MODEL).put("max_tokens", 200).put("system", rules)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
+                http("https://api.anthropic.com/v1/messages", mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), 30000)
+            } else {
+                val body = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", part(rules)))
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(user))))
+                    .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 200))
+                http("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent", mapOf("x-goog-api-key" to key), body.toString(), 25000)
+            }
+            if (res.first !in 200..299) return emptyList()
+            val j = JSONObject(res.second)
+            val txt = if (claude) claudeText(j, LinkedHashSet()) else geminiText(j)
+            val arr = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).optJSONArray("urls") ?: return emptyList()
+            val allowed = links.map { it.second }.toSet()
+            (0 until arr.length()).map { arr.getString(it) }.filter { it in allowed }.distinct().take(3)
+        } catch (e: Exception) { emptyList() }
+    }
+
     private fun b64(b: Bitmap): String {
         val m = 1600f / maxOf(b.width, b.height)
         val s = if (m < 1f) Bitmap.createScaledBitmap(b, (b.width * m).toInt(), (b.height * m).toInt(), true) else b
@@ -343,13 +486,13 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(2).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        hist.takeLast(6).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank()) 700 else 300).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank()) 1500 else 1200).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -357,19 +500,19 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
 
     private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(2).forEach { (r, c) ->
+        hist.takeLast(6).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
         if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
         contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank()) 700 else 300)
+        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank()) 2000 else if (lowThinking) 1200 else 3500)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", contents).put("generationConfig", gen)
         return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else if (lowThinking) 18000 else 35000)
+            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else if (lowThinking) 25000 else 50000)
     }
 
     private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
@@ -454,6 +597,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
                     val txt = if (claude) claudeText(j, srcs) else geminiText(j)
                     val o = try { JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)) } catch (e: Exception) { JSONObject().put("say", txt) }
                     if (o.optString("say").isEmpty()) o.put("say", txt.take(600))
+                    try { fixTables(o) } catch (_: Exception) {}
                     if (o.optString("doc").isEmpty()) o.put("doc", o.optString("say"))
                     if (record) o.optString("learn").trim().takeIf { it.length in 4..120 }?.let { Mem.add(ctx, it) }
                     o.remove("learn")
@@ -461,7 +605,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
                         val s = SRC + srcs.take(3).joinToString(", ")
                         o.put("say", o.optString("say") + s); o.put("doc", o.optString("doc") + s)
                     }
-                    if (record) addHist(ctx, text, o.optString("say").substringBefore(SRC).ifEmpty { "ok" })
+                    if (record) addHist(ctx, text, (o.optString("say").substringBefore(SRC) + tableText(o)).ifEmpty { "ok" })
                     return o
                 } catch (e: Exception) { lastErr = "BadReply"; code = 0; continue }
             }
