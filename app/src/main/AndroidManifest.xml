@@ -26,6 +26,9 @@
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
+        <activity
+            android:name=".VedantuLoginActivity"
+            android:exported="false" />
         <service
             android:name=".OverlayService"
             android:exported="false"
