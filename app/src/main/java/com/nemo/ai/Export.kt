@@ -169,6 +169,7 @@ object Export {
         val src = body.substringAfter(Brain.SRC, "")
         textBlocks(body.substringBefore(Brain.SRC), cw, tint, pdf, out)
         o.optJSONObject("table")?.let { tableBlocks(it, cw, tint, pdf, out) }
+        o.optJSONArray("tables")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { tableBlocks(it, cw, tint, pdf, out) } }
         val svg = o.optString("svg")
         if (svg.isNotBlank()) svgBlock(svg, cw, out)
         o.optJSONObject("quiz")?.let { z ->
