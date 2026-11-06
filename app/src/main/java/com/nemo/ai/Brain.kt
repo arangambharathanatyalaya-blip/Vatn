@@ -158,6 +158,9 @@ object Brain {
 
     private var appCtx: Context? = null
 
+    /** Text of the Vedantu schedule page. Set by OverlayService just before asking, cleared after. */
+    @Volatile var classData: String = ""
+
     fun clear(c: Context) { hist.clear(); loaded = true; Cfg.p(c).edit().remove("hist").apply() }
 
     /** Older screens call clear() with no argument. */
@@ -308,6 +311,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         return SYS + persona(c) + "\nCurrent date and time right now: ${nowText()}. Use it for any question about today's date, the day, the time, or how many days are left until an exam." +
             web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
             doc + Mem.prompt(c) +
+            (if (classData.isNotBlank()) "\nThe student's Vedantu CLASS SCHEDULE page text, scraped just now. Answer ONLY from it, with exact date, day, time, subject, topic and teacher. Convert times relative to the current date/time above (e.g. 'in 2 hours'). If the answer is not in this text, say so. Use short bullet lines; ignore the word limit.\n---\n" + classData.take(6000) + "\n---" else "") +
             "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
             "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
     }
@@ -345,7 +349,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", 300).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank()) 700 else 300).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -359,7 +363,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val parts = JSONArray().put(JSONObject().put("text", text))
         if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
         contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 300)
+        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank()) 700 else 300)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
@@ -407,7 +411,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         if (!screen && wantsPicture(text)) return draw(ctx, text, key)
 
         val claude = key.startsWith("sk-ant")
-        val search = !screen && isNews(text)
+        val search = !screen && classData.isBlank() && isNews(text)
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
         val system = sys(ctx, search)
