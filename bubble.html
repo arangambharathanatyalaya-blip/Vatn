@@ -19,9 +19,14 @@ body{margin:0;padding:4px;background:transparent;font:14px/1.5 system-ui,sans-se
 .say b{font-weight:700}
 img.pic{width:100%;display:block;border-radius:12px;background:color-mix(in srgb,var(--c) 8%,transparent)}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-table{border-collapse:collapse;width:100%;margin-top:10px;font-size:13px;display:block;overflow-x:auto}
-th{background:color-mix(in srgb,var(--c) 22%,transparent)}
-th,td{border:1px solid var(--line);padding:5px 8px;text-align:left}
+.tw{margin-top:10px;overflow-x:auto;border:1px solid var(--line);border-radius:10px;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{background:color-mix(in srgb,var(--c) 24%,transparent);font-weight:700;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top;min-width:56px}
+th:last-child,td:last-child{border-right:0}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--c) 7%,transparent)}
+td:first-child{font-weight:600}
 svg{width:100%;margin-top:10px;color:var(--fg);border-radius:12px;background:color-mix(in srgb,var(--c) 7%,transparent)}
 canvas{width:100%;height:230px;margin-top:10px;border-radius:12px;background:color-mix(in srgb,var(--c) 8%,transparent);touch-action:none}
 .dots span{display:inline-block;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--c);animation:bn 1s infinite}
@@ -213,6 +218,19 @@ function quiz(z){
  });
  card.appendChild(b);
 }
+function escH(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function cellHtml(v){return escH(v).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')}
+function addTable(t){
+ if(!t||!Array.isArray(t.rows))return;
+ const hs=Array.isArray(t.headers)?t.headers:[];
+ const hasH=hs.some(h=>String(h==null?'':h).trim());
+ const wrap=document.createElement('div');wrap.className='tw';
+ const tb=document.createElement('table');
+ let html='';
+ if(hasH)html+='<thead><tr>'+hs.map(h=>'<th>'+cellHtml(h)+'</th>').join('')+'</tr></thead>';
+ html+='<tbody>'+t.rows.map(r=>'<tr>'+[].concat(r).map(v=>'<td>'+cellHtml(v)+'</td>').join('')+'</tr>').join('')+'</tbody>';
+ tb.innerHTML=html;wrap.appendChild(tb);blk(wrap);
+}
 function blk(el){
  const d=document.createElement('div');d.className='blk';
  const b=document.createElement('button');b.className='fsb';
@@ -264,22 +282,8 @@ function show(q,o){
  // New feature: show a PDF button only when the Android code supplies a URI.
  if(o.pdfUri)addPdfButton(o.pdfUri);
 
- const t=o.table;
- if(t&&Array.isArray(t.headers)&&Array.isArray(t.rows)){
-  const tb=document.createElement('table');
-  tb.innerHTML='<thead><tr></tr></thead><tbody></tbody>';
-  t.headers.forEach(h=>{
-   const e=document.createElement('th');e.textContent=h;tb.querySelector('tr').appendChild(e);
-  });
-  t.rows.forEach(r=>{
-   const tr=document.createElement('tr');
-   [].concat(r).forEach(v=>{
-    const e=document.createElement('td');e.textContent=v;tr.appendChild(e);
-   });
-   tb.querySelector('tbody').appendChild(tr);
-  });
-  blk(tb);
- }
+ addTable(o.table);
+ if(Array.isArray(o.tables))o.tables.forEach(addTable);
  if(typeof o.svg==='string'){const s=cleanSvg(o.svg);s&&blk(s)}
  if(o.model3d){try{const c=model3d(o.model3d);c&&blk(c)}catch(e){}}
  quiz(o.quiz);
