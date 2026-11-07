@@ -161,6 +161,15 @@ object Brain {
     /** Text of the Vedantu schedule page. Set by OverlayService just before asking, cleared after. */
     @Volatile var classData: String = ""
 
+    /** Live CBSE / NTA headlines and notices. Set by OverlayService just before asking, cleared after. */
+    @Volatile var noticeData: String = ""
+
+    private val NOTICE_PROMPT = "LIVE CBSE / NTA DATA fetched just now from the official websites and Google News headlines (last 7 days): use it as your main source, together with live search, to answer. " +
+        "List headlines or notices in a table (Date | Headline or notice | Source | Official or News), newest first, at most 10 rows; use the table field if you answer in JSON, or one markdown pipe table if you answer in plain text. " +
+        "Items under OFFICIAL NOTICES come from the official site; items under NEWS HEADLINES are media reports and can lag behind the official notice, so say which is which. " +
+        "In say give 2-3 lines on what matters most for a JEE / CBSE student and any deadline or action that is clearly stated (never guess a date). " +
+        "If nothing in the data answers the question, say so and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. Ignore the word limit. DATA:\n"
+
     fun clear(c: Context) { hist.clear(); loaded = true; Cfg.p(c).edit().remove("hist").apply() }
 
     /** Older screens call clear() with no argument. */
@@ -220,6 +229,40 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     fun isHard(t: String) = t.length > 70 || HARD.containsMatchIn(t.lowercase())
     private val STUDY = Regex("\\b(calculate|derive|prove|solve|find the|m/s|kg|velocity|acceleration|momentum|integral|equation)\\b")
 
+    // ---------- Divya Prabandham ----------
+    private val DIVYA = Regex("\\b(divya ?prabandh?a?m|divya ?prabandam|divyaprabandham|prabandham|prabandam|nalayira|naalayira|aayira ?prabandham|dravida veda|tamil veda|alvars?|azhvars?|alwars?|azhwars?|aazhwars?|pasuram|pasurams|paasuram|paasurams|thiruppavai|tiruppavai|thirupavai|thiruvaimozhi|tiruvaimozhi|tiruvaymoli|thiruvaymozhi|nachiyar thirumozhi|nachiyar tirumozhi|perumal thirumozhi|periya thirumozhi|periya tirumoli|periyazhwar|periyalvar|nammazhwar|nammalvar|andal|aandal|thirumangai|thirumazhisai|poigai|bhoothath|boothath|peyalvar|pey alvar|pey azhwar|kulasekara|kulasekhara|thondaradippodi|thiruppanalvar|madhurakavi|nathamuni|divya desams?|divya desham|divyadesam|108 divya|108 tirupati|margazhi pasuram|amalanadhipiran|kanninun|thiruppallandu|tiruppallandu)\\b")
+    private val VERSEQ = Regex("\\b(pasuram|pasurams|paasuram|paasurams|verse|verses|lyrics|recite|word by word|meaning of|translate|translation|tamil text|in tamil|line|lines|today's|todays)\\b")
+    private val DIVYA_WHEN = Regex("\\b(when|what date|which date|today|tomorrow|tonight|this year|this month|this week|upcoming|2026|2027|2028|thirunakshatram|tirunakshatram|jayanti|jayanthi|utsavam|festival)\\b")
+
+    private val DESAM = Regex("\\b(divya ?desh?a?ms?|divyadesh?a?ms?|108 (?:divya|tirupati|temples)|divya kshetra|srirangam|thiruvallikeni|oppiliappan|thirukkurungudi|alwarthirunagari|srivilliputhur|thirunangur|ahobilam|naimisharanya|muktinath|thirupathisaram|thiruvattar|aranmula|badrinath|thirumala|tirumala|kanchi varadaraja|thirumaliruncholai|thirukkoshtiyur|thirukkoilur|thirukkovilur)\\b")
+    private val DESAM_LOC = Regex("\\b(where|location|located|address|route|how to reach|reach|near|nearest|district|state|timings|opening|map|distance|list|all|full|region|nadu|which temple|how many)\\b")
+
+    fun isDivya(t: String): Boolean { val s = t.lowercase(); return DIVYA.containsMatchIn(s) || DESAM.containsMatchIn(s) }
+
+    /** Exact verse text or a date for a Divya Prabandham festival: needs live search so nothing is made up. */
+    fun needsDivyaSearch(t: String): Boolean {
+        val s = t.lowercase()
+        if (DESAM.containsMatchIn(s) && DESAM_LOC.containsMatchIn(s)) return true
+        return DIVYA.containsMatchIn(s) && (VERSEQ.containsMatchIn(s) || DIVYA_WHEN.containsMatchIn(s))
+    }
+
+    private val DIVYA_PROMPT = "DIVYA PRABANDHAM MODE. Facts you know well: " +
+        "The Nalayira (4000) Divya Prabandham is the Tamil devotional canon of the Sri Vaishnava tradition, also called the Dravida Veda or Tamil Veda, composed by the 12 Alvars (Azhwars) in praise of Vishnu / Narayana, his avatars and the Divya Desams. Nathamuni (about 9th-10th century CE, Veera Narayanapuram / Kattumannarkoil) collected and arranged it; modern scholars place the Alvars between about the 6th and 9th century CE, tradition places them much earlier. It is NOT the Shaiva Tevaram or Tirumurai. " +
+        "The 12 Alvars with traditional birthplace and Tamil month-star: Poigai Alvar (Kanchipuram, Aippasi Thiruvonam), Bhoothath Alvar (Mamallapuram, Aippasi Avittam), Pey Alvar (Mylapore, Aippasi Sadayam), Thirumazhisai Alvar (Thirumazhisai, Thai Magam), Nammalvar / Satakopan (Alwarthirunagari, Vaikasi Visakam), Madhurakavi Alvar (Thirukolur, Chithirai Chithirai), Kulasekara Alvar (Thiruvanjikalam, Masi Punarpoosam), Periyalvar / Vishnuchitta (Srivilliputhur, Aani Swathi), Andal / Goda Devi (Srivilliputhur, Aadi Pooram, the only woman Alvar and foster daughter of Periyalvar), Thondaradippodi Alvar (Thirumandangudi, Margazhi Kettai), Thiruppanalvar (Uraiyur, Karthigai Rohini), Thirumangai Alvar (Thirukkuraiyalur, Karthigai Karthigai). " +
+        "Four divisions: Mudal Ayiram (947 verses: Periyalvar Tirumoli 473, Tiruppavai 30, Nachiyar Tirumoli 143, Perumal Tirumoli 105 by Kulasekara, Tirucchandaviruttam 120 by Thirumazhisai, Tirumalai 45 and Tiruppalliyezhucchi 10 by Thondaradippodi, Amalanadhipiran 10 by Thiruppanalvar, Kanninun Siruttambu 11 by Madhurakavi); Periya Tirumoli (about 1134 verses by Thirumangai Alvar incl. Tirukkurunthandakam and Tirunedunthandakam); Iyarpa (about 700 verses: the Mudal, Irandam and Moondram Tiruvandadi of Poigai, Bhoothath and Pey Alvar, Nanmugan Tiruvandadi, Nammalvar's Tiruviruttam, Tiruvasiriyam and Periya Tiruvandadi, Thirumangai's Tiruvezhukkurrirukkai and two Tirumadals, and Ramanuja Nurrandadi by Tiruvarangattu Amudanar); Tiruvaimozhi (1102 verses in 100 decads, Nammalvar's masterpiece). Tradition links Nammalvar's four works to the four Vedas. " +
+        "Andal's Tiruppavai (30 verses, the vow of Margazhi / Dhanurmasa, opens with Margazhi thingal) is chanted daily through Margazhi and Nachiyar Tirumoli includes Varanam Ayiram. Tiruppallandu by Periyalvar opens the recitation. " +
+        "The 108 Divya Desams are the Vishnu temples sung by the Alvars (mangalasasanam): 106 on earth, plus Thirupparkadal (the Milky Ocean) and Paramapadam / Sri Vaikuntam (the eternal abode), which are not on earth. By region: Chola Nadu 40 (Cauvery delta: Tiruchirappalli, Thanjavur, Kumbakonam, Mayiladuthurai-Sirkazhi, Nagapattinam, Tiruvarur), Tondai Nadu 22 (Kanchipuram, Chennai, Tiruvallur, Chengalpattu, Ranipet), Pandya Nadu 18 (Madurai, Tirunelveli, Thoothukudi, Virudhunagar, Sivaganga, Ramanathapuram), Malai Nadu 13 (Kerala plus Kanyakumari district), Vada Nadu 11 (north India, Nepal and Andhra Pradesh), Nadu Nadu 2 (Thirukkovilur and Thiruvahindrapuram, Tamil Nadu). " +
+        "DIVYA DESAM LOCATIONS you know (temple, Perumal, town, district, state). CHOLA NADU: Srirangam (Sri Ranganathaswamy, Tiruchirappalli, Tamil Nadu); Uraiyur (Azhagiya Manavala Perumal, Tiruchirappalli); Thiruvellarai (Pundarikakshan, Tiruchirappalli); Thiru Anbil (Vadivazhagiya Nambi, Tiruchirappalli); Kumbakonam (Sarangapani, Thanjavur); Thiruvinnagar / Oppiliappan Koil (Uppiliappan, near Kumbakonam); Nachiyar Koil / Thirunaraiyur (Srinivasa Perumal, near Kumbakonam); Thirucherai (Saranathan, Thanjavur); Thanjavur (Thanjai Mamani Koil, Neelamegha Perumal); Kabisthalam (Gajendra Varadan, Papanasam, Thanjavur); Thirukkannapuram (Sowriraja Perumal, Nagapattinam); Thirunagai (Soundararaja Perumal, Nagapattinam); Thirukkannamangai (Bhaktavatsala, Tiruvarur); Thirukkannangudi (Loganatha, Tiruvarur); Thirunangur cluster (11 Divya Desams near Sirkazhi, Mayiladuthurai district, visited together in the Garuda Sevai festival); Thiruindalur (Parimala Ranganathar, Mayiladuthurai); Chidambaram (Thiru Chitrakoodam, Govindaraja Perumal inside the Thillai Nataraja temple, Cuddalore). " +
+        "TONDAI NADU: Thiruvallikeni (Parthasarathy, Triplicane, Chennai); Thiruneermalai (Neervanna Perumal, Chennai outskirts near Pallavaram); Thiruvallur (Veeraraghava Perumal, Tiruvallur); Thirukkadalmallai (Sthalasayana Perumal, Mahabalipuram, Chengalpattu); Thiruvidavendai (Nithyakalyana Perumal, on the ECR near Mahabalipuram); Kanchipuram (14 Divya Desams, for example Atthigiri Varadaraja Perumal, Ashtabhujakaram, Ulagalantha Perumal at Thiruvoorgam, Pandava Thoothar, Deepaprakasar at Thiruththanka, Yathothakari at Thiruvekka); Thirukkadigai / Sholinghur (Yoga Narasimha, Ranipet). " +
+        "PANDYA NADU: Madurai (Koodal Azhagar); Thirumohur (Kalamega Perumal, near Madurai); Thirumaliruncholai (Azhagar Koil, near Madurai); Thirukkoshtiyur (Sowmya Narayana, Sivaganga); Thirupullani (Adi Jagannatha, Ramanathapuram); Srivilliputhur (Vatapatrasayee, Virudhunagar); Thiruththangal (Narayana, near Sivakasi, Virudhunagar); Thirukkurungudi (Nindra Nambi, Tirunelveli); Nanguneri (Vanamamalai Perumal, Tirunelveli); Alwarthirunagari (Adinathan, Thoothukudi); Srivaikuntam (Vaikuntanathan, Thoothukudi); Thirupperai (Makara Nedunkuzhaikkadar, Thoothukudi); Thirukkolur (Vaithamanidhi, Thoothukudi); Thirutholaivillimangalam (two Divya Desams, Thoothukudi); Perunkulam / Thirukkulandai (Mayakkoothan, Thoothukudi); Varagunamangai / Nathamangalam (Vijayasana Perumal, Thoothukudi); Thiruppuliyangudi (Kaaysina Vendhan, Thoothukudi). " +
+        "MALAI NADU: Thiruvananthapuram (Sri Padmanabhaswamy, Kerala); Thiruvattar (Adikesava Perumal, Kanyakumari, Tamil Nadu); Thiruvanparisaram / Thirupathisaram (Thirukkuralappan, Kanyakumari, Tamil Nadu); Aranmula / Thiruvaranvilai (Parthasarathy, Pathanamthitta, Kerala); Chengannur / Thiruchengunroor (Imayavarappan, Alappuzha, Kerala); Thiruvalla / Thiruvallavazh (Kolappiran, Pathanamthitta); Thiruvanvandoor (Alappuzha); Thiruppuliyur (Kuttanad, Alappuzha); Thirukkadittanam (Kottayam); Thirukkatkarai / Thrikkakkara (Ernakulam); Thirumoozhikkalam (Lakshmana Perumal, Ernakulam); Thirunavaya (Navamukunda, Malappuram); Thiruvithuvakkodu (Palakkad). " +
+        "VADA NADU: Tirumala-Tirupati (Venkateswara, Andhra Pradesh); Ahobilam / Singavel Kundram (Andhra Pradesh); Naimisharanya (Uttar Pradesh); Ayodhya (Uttar Pradesh); Mathura (Uttar Pradesh); Gokul (Uttar Pradesh); Dwarka (Gujarat); Badrinath (Uttarakhand); Devprayag (Uttarakhand); Joshimath (Uttarakhand); Muktinath / Saligramam (Nepal). NADU NADU: Thirukkovilur (Ulagalantha Perumal, Villupuram region, Tamil Nadu); Thiruvahindrapuram (Devanathan, Cuddalore). " +
+        "DIVYA DESAM RULES: the list above is from memory and may be incomplete; for the full list of 108, any temple not listed, and a temple's exact address, district, map location, timings or how to reach it, search a reliable Divya Desam list and never guess. When listing, use a table (No. | Divya Desam | Perumal | Town, District, State) grouped by region with at most 15 rows per reply, and offer the next region. For temples near a place (for example near Chennai) pick from the region lists and say distances are approximate. Mention the Alvar who sang the temple when you are sure. Do not state GPS coordinates; tell the student to search the temple name and town in Google Maps. " +
+        "Recitation traditions: Adhyayana Utsavam (Pagal Pathu and Ira Pathu) at Srirangam in Margazhi ending near Vaikunta Ekadashi, Araiyar Sevai, and commentaries by Ramanuja's tradition, Manavala Mamunigal and Vedanta Desika. " +
+        "RULES: quote a verse (Tamil script plus transliteration) only when you have its exact text from a search result or are certain of every word; these ancient texts are free to quote, but never invent, blend or guess lines or verse numbers. Otherwise give the prabandham name, the verse number, the opening words you are sure of and the meaning, and point to a Divya Prabandham text site such as dravidaveda.org. " +
+        "Refer to verses as prabandham name + number + Alvar (for example Tiruppavai 5, Andal). Give a simple word-by-word meaning and the central idea (bhava), and add the related story or Divya Desam when it helps. For 'today's Tiruppavai pasuram' find which day of Margazhi it is from a panchang (Tiruppavai 1 is for the first day). For Alvar tirunakshatram dates use the live panchang and the Tamil month-star above. " +
+        "Use a table for lists of 3 or more items (Alvars, divisions, Divya Desams by region). Stay respectful and neutral on Thenkalai / Vadakalai differences. "
+
     // ---------- Hindu calendar (Panchang) ----------
     private val PANCHANG_CORE = Regex("\\b(tithi|thithi|panchang|panchangam|panchag|rahu ?kalam|rahu ?kaalam|rahukalam|yamagandam|gulikai|gulika|nakshatra|nakshathiram|muhurat|muhurtham|muhurta|nalla neram|ekadashi|ekadasi|amavasya|amavasai|pournami|purnima|pradosham|pradosh|sankashti|sankatahara|hindu calendar|tamil calendar|hindu festivals?|hindu holidays?)\\b")
     private val PANCHANG_FEST = Regex("\\b(diwali|deepavali|pongal|ugadi|puthandu|tamil new year|janmashtami|krishna jayanthi|gokulashtami|shivaratri|shivratri|holi|rama navami|ram navami|hanuman jayanti|ganesh chaturthi|vinayaka chaturthi|vinayagar chathurthi|onam|vaikunta|vaikuntha|karthigai deepam|thaipusam|thai poosam|panguni uthiram|aadi perukku|aadi amavasai|aadi pooram|aadi krithigai|varalakshmi|navratri|navaratri|dussehra|dasara|vijayadashami|ayudha pooja|raksha bandhan|rakhi|makar sankranti|vasant panchami|akshaya tritiya|guru purnima|mahalaya|pitru paksha|karva chauth|dhanteras|bhai dooj|chhath|lohri|baisakhi|vishu|skanda sashti|kandha sashti|sashti|ratha saptami|vaikasi visakam|chithirai|margazhi|aippasi|purattasi|aavani|hindu festival)\\b")
@@ -245,7 +288,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val s = text.lowercase().trim()
         if (s.startsWith("quiz") || s.startsWith("formula sheet:")) return false
         if (Regex("\\bcurrent affairs\\b").containsMatchIn(s)) return true
-        if (isPanchang(s)) return true
+        if (isPanchang(s) || needsDivyaSearch(s)) return true
         if (EXAM.containsMatchIn(s) && RECENT.containsMatchIn(s)) return true
         if (STUDY.containsMatchIn(s)) return false
         return (SPORTS.containsMatchIn(s) || AFFAIRS.containsMatchIn(s) || ENT.containsMatchIn(s)) && ASKNOW.containsMatchIn(s)
@@ -284,13 +327,15 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             "Give exact dates, names and scores, mention which official site or source it comes from, and say clearly if you could not confirm something " +
             "(then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). Reply in ${langName(ctx)}. " +
             (if (isPanchang(text)) PANCHANG_RULES else "") +
+            (if (isDivya(text)) DIVYA_PROMPT else "") +
+            (if (noticeData.isNotBlank()) NOTICE_PROMPT + noticeData.take(9000) + " " else "") +
             "Use exactly this neat format and no other markdown: line 1 is '# ' + one emoji + short title; then short lines each starting with '• ' and fitting emojis (follow the emoji level above); " +
             "**bold** for key facts, scores and dates; a blank line between sections; under 150 words." + Mem.prompt(ctx)
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(text))))
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 1000))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", if (noticeData.isNotBlank() || isPanchang(text) || isDivya(text)) 1800 else 1000))
         for (m in listOf("gemini-flash-latest", "gemini-3.5-flash")) {
             try {
                 val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
@@ -337,6 +382,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
             doc + Mem.prompt(c) +
             (if (classData.isNotBlank()) "\nText scraped just now from the student's logged-in VEDANTU website pages (class schedule, homework, tests, recordings, courses, announcements...). Answer ONLY from it, with exact dates, days, times, subjects, topics, teachers and numbers. Convert times relative to the current date/time above (e.g. 'in 2 hours'). If the answer is not in this text, say so. For 2 or more classes or items, put them in the table field (columns like Date | Day | Time | Subject | Topic | Teacher, only those you have) with a one-line summary in say; ignore the word limit.\n---\n" + classData.take(10000) + "\n---" else "") +
+            (if (noticeData.isNotBlank()) "\n" + NOTICE_PROMPT + noticeData.take(9000) else "") +
             "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
             "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
     }
@@ -514,7 +560,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             .put(JSONObject().put("type", "text").put("text", text))
         else text
         msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank()) 1500 else 1200).put("system", system).put("messages", msgs)
+        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank() || noticeData.isNotBlank()) 1800 else 1200).put("system", system).put("messages", msgs)
         if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
         return http("https://api.anthropic.com/v1/messages",
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
@@ -528,7 +574,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         val parts = JSONArray().put(JSONObject().put("text", text))
         if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
         contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank()) 2000 else if (lowThinking) 1200 else 3500)
+        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank() || noticeData.isNotBlank()) 2500 else if (lowThinking) 1200 else 3500)
         if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", part(system)))
@@ -576,10 +622,11 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         if (!screen && wantsPicture(text)) return draw(ctx, text, key)
 
         val claude = key.startsWith("sk-ant")
-        val search = !screen && classData.isBlank() && isNews(text)
+        val search = !screen && classData.isBlank() && (isNews(text) || noticeData.isNotBlank())
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
-        val system = sys(ctx, search)
+        val divya = isDivya(text) || hist.takeLast(2).any { isDivya(it.second) }
+        val system = sys(ctx, search) + (if (divya) "\n" + DIVYA_PROMPT else "")
         val q = if (screen) buildString {
             append("The student is asking about what is on their phone screen right now. Their request: ").append(text)
             if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(5000))
