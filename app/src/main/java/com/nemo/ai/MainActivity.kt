@@ -1,4 +1,3 @@
-
 package com.nemo.ai
 
 import android.Manifest
@@ -16,6 +15,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        try { Reminders.rearm(applicationContext) } catch (_: Exception) {}
 
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
