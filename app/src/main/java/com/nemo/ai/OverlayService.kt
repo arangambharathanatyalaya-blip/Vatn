@@ -70,8 +70,9 @@ class OverlayService : Service() {
     }
 
     private val prefL =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             applyPrefs()
+            if (key != null && key in Reminders.KEYS) Reminders.applySettings(this)
         }
 
     private var downX = 0f
@@ -128,6 +129,7 @@ class OverlayService : Service() {
 
         prefs.registerOnSharedPreferenceChangeListener(prefL)
         initTts()
+        try { Reminders.rearm(this) } catch (_: Exception) {}
 
         lastVoice = Cfg.get(this, "voice")
 
@@ -154,6 +156,10 @@ class OverlayService : Service() {
 
             "ASK" -> i.getStringExtra("text")?.let {
                 if (::ball.isInitialized) ask(it)
+            }
+
+            "SHOW" -> i.getStringExtra("kind")?.let {
+                if (::ball.isInitialized) showNotif(it)
             }
         }
         return START_STICKY
@@ -1092,6 +1098,13 @@ class OverlayService : Service() {
             return
         }
 
+        // Morning brief / class / Tiruppavai / festival reminders by voice.
+        Reminders.command(this, text)?.let { (show, say) ->
+            render(text, JSONObject().put("say", show).put("err", true))
+            speak(say)
+            return
+        }
+
         // Settings by voice (study/chill mode, call me, emojis, ...) and long-term memory.
         Cmd.handle(this, text)?.let { (show, say) ->
             render(text, JSONObject().put("say", show).put("err", true))
@@ -1198,6 +1211,14 @@ class OverlayService : Service() {
                 speak(o.optString("say").substringBefore(Brain.SRC))
             }
         }.start()
+    }
+
+    /** Opens a notification's full message (morning brief, Tiruppavai) in the Nemo bubble. */
+    private fun showNotif(kind: String) {
+        val raw = Cfg.p(this).getString("notif_$kind", null) ?: return
+        val o = try { JSONObject(raw) } catch (e: Exception) { return }
+        val ans = o.optJSONObject("answer") ?: return
+        render(o.optString("title", "Nemo"), ans)
     }
 
     private fun runAsk(text: String, img: Bitmap?, scr: String?) {
