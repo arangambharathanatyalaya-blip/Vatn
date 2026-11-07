@@ -220,11 +220,32 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     fun isHard(t: String) = t.length > 70 || HARD.containsMatchIn(t.lowercase())
     private val STUDY = Regex("\\b(calculate|derive|prove|solve|find the|m/s|kg|velocity|acceleration|momentum|integral|equation)\\b")
 
+    // ---------- Hindu calendar (Panchang) ----------
+    private val PANCHANG_CORE = Regex("\\b(tithi|thithi|panchang|panchangam|panchag|rahu ?kalam|rahu ?kaalam|rahukalam|yamagandam|gulikai|gulika|nakshatra|nakshathiram|muhurat|muhurtham|muhurta|nalla neram|ekadashi|ekadasi|amavasya|amavasai|pournami|purnima|pradosham|pradosh|sankashti|sankatahara|hindu calendar|tamil calendar|hindu festivals?|hindu holidays?)\\b")
+    private val PANCHANG_FEST = Regex("\\b(diwali|deepavali|pongal|ugadi|puthandu|tamil new year|janmashtami|krishna jayanthi|gokulashtami|shivaratri|shivratri|holi|rama navami|ram navami|hanuman jayanti|ganesh chaturthi|vinayaka chaturthi|vinayagar chathurthi|onam|vaikunta|vaikuntha|karthigai deepam|thaipusam|thai poosam|panguni uthiram|aadi perukku|aadi amavasai|aadi pooram|aadi krithigai|varalakshmi|navratri|navaratri|dussehra|dasara|vijayadashami|ayudha pooja|raksha bandhan|rakhi|makar sankranti|vasant panchami|akshaya tritiya|guru purnima|mahalaya|pitru paksha|karva chauth|dhanteras|bhai dooj|chhath|lohri|baisakhi|vishu|skanda sashti|kandha sashti|sashti|ratha saptami|vaikasi visakam|chithirai|margazhi|aippasi|purattasi|aavani|hindu festival)\\b")
+    private val FEST_WHEN = Regex("\\b(when|what date|which date|which day|what day|date|dates|today|tomorrow|tonight|next|this year|this month|this week|upcoming|2026|2027|2028|how many days|days left|days to|list|calendar|holiday|holidays)\\b")
+
+    /** Panchang, tithi, festival dates, ekadashi, Rahu Kalam, muhurat... Dates change every year, so these use live search. */
+    fun isPanchang(t: String): Boolean {
+        val s = t.lowercase()
+        return PANCHANG_CORE.containsMatchIn(s) || (PANCHANG_FEST.containsMatchIn(s) && FEST_WHEN.containsMatchIn(s))
+    }
+
+    private val PANCHANG_RULES = "HINDU CALENDAR (PANCHANG) MODE, which overrides the 150-word limit and the no-other-markdown rule for tables: " +
+        "the student is in Chennai, Tamil Nadu (IST) unless another place is named. Search drikpanchang.com or another reliable panchang for the exact year and never guess a date from memory. " +
+        "For each date give the Gregorian date and weekday, the Tamil/Hindu month, the paksha (Shukla or Krishna), the tithi with start and end times when you find them, the nakshatra, and the festival or vrat. " +
+        "If a tithi spans two days, say which day is observed and why (sunrise, pradosha or nishita rule), and say when North India and Tamil Nadu observe it on different days. " +
+        "For daily timings (Rahu Kalam, Yamagandam, Gulikai, Abhijit, Nalla Neram) give the Chennai times for the asked day. " +
+        "When asked why or for the story, add 2 lines of the mythological significance from the Puranas or epics, correctly attributed, without inventing details. " +
+        "For 2 or more dates write one markdown pipe table (Date | Day | Festival | Tithi) with a short intro and the key takeaway. " +
+        "If you cannot confirm something, say so plainly and point to drikpanchang.com. Up to 220 words outside the table. "
+
     /** True for questions about NTA/JEE news, sports and current affairs. These use live web search. */
     fun isNews(text: String): Boolean {
         val s = text.lowercase().trim()
         if (s.startsWith("quiz") || s.startsWith("formula sheet:")) return false
         if (Regex("\\bcurrent affairs\\b").containsMatchIn(s)) return true
+        if (isPanchang(s)) return true
         if (EXAM.containsMatchIn(s) && RECENT.containsMatchIn(s)) return true
         if (STUDY.containsMatchIn(s)) return false
         return (SPORTS.containsMatchIn(s) || AFFAIRS.containsMatchIn(s) || ENT.containsMatchIn(s)) && ASKNOW.containsMatchIn(s)
@@ -262,6 +283,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             "(NTA, JEE Main/Advanced, NEET, CUET, JoSAA and CBSE notices; sports scores and results; current affairs). " +
             "Give exact dates, names and scores, mention which official site or source it comes from, and say clearly if you could not confirm something " +
             "(then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). Reply in ${langName(ctx)}. " +
+            (if (isPanchang(text)) PANCHANG_RULES else "") +
             "Use exactly this neat format and no other markdown: line 1 is '# ' + one emoji + short title; then short lines each starting with '• ' and fitting emojis (follow the emoji level above); " +
             "**bold** for key facts, scores and dates; a blank line between sections; under 150 words." + Mem.prompt(ctx)
         val body = JSONObject()
@@ -305,9 +327,9 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             else -> "English"
         }
         val web = if (search)
-            "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in)."
+            "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). For Hindu calendar / panchang questions (festival dates, tithi, ekadashi, amavasya, nakshatra, Rahu Kalam, muhurat) give the exact Gregorian date and weekday, the tithi and nakshatra, use Chennai (IST) timings, put 2 or more dates in the table field (Date | Day | Festival | Tithi), explain which day is observed if a tithi spans two days, and point to drikpanchang.com if you cannot confirm."
         else
-            "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in."
+            "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. For exact Hindu calendar dates (tithi, festival dates, Rahu Kalam, muhurat) say you cannot confirm and point to drikpanchang.com, but you can freely tell the mythology, stories and meaning of festivals."
         val doc = if (Cfg.get(c, "format") != "chat")
             "\nFor style B only (not casual chat) also add \"doc\":\"a fuller, well-organised write-up for a PDF: up to 300 words in the same format, with steps, formulas and a closing '💡 Tip' or common mistake\"."
         else ""
