@@ -1,731 +1,559 @@
 package com.nemo.ai
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.SharedPreferences
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-
-object Cfg {
-    fun p(c: Context): SharedPreferences = c.getSharedPreferences("nemo", Context.MODE_PRIVATE)
-    val defaults = mapOf("subject" to "all", "level" to "JEE and CBSE", "len" to "clear and complete, about 100-150 words (more for multi-step problems)",
-        "lang" to "en-IN", "size" to "1", "sound" to "on", "voice" to "wake", "speed" to "smart", "pattern" to "hex",
-        "format" to "pdf", "mode" to "chill", "persona" to "jovial", "emoji" to "lots", "vspeed" to "1", "nick" to "vats")
-    val rows: List<Triple<String, String, List<Pair<String, String>>>> = listOf(
-        Triple("Mode", "mode", listOf("Chill 😎" to "chill", "Study 📚" to "study")),
-        Triple("Personality", "persona", listOf("Jovial 😄" to "jovial", "Witty 😏" to "witty", "Hype 🔥" to "hype", "Calm 🧘" to "calm")),
-        Triple("Emojis", "emoji", listOf("Few" to "few", "Lots 😊" to "lots", "Max 🤩" to "max")),
-        Triple("Call me", "nick", listOf("vats" to "vats", "sir" to "sir", "bro" to "bro", "boss" to "boss", "champ" to "champ")),
-        Triple("Subject", "subject", listOf("All" to "all", "Physics" to "Physics", "Chemistry" to "Chemistry", "Maths" to "Mathematics")),
-        Triple("Exam", "level", listOf("JEE" to "JEE Main/Advanced", "CBSE" to "CBSE boards", "Both" to "JEE and CBSE")),
-        Triple("Answers", "len", listOf("Short" to "under 80 words", "Standard" to "clear and complete, about 100-150 words (more for multi-step problems)", "Detailed" to "detailed, step by step, up to 250 words")),
-        Triple("Answer as", "format", listOf("PDF" to "pdf", "Picture" to "picture", "Chat only" to "chat")),
-        Triple("Language", "lang", listOf("English" to "en-IN", "தமிழ்" to "ta-IN", "हिन्दी" to "hi-IN", "Tanglish" to "tanglish")),
-        Triple("Ball size", "size", listOf("S" to "0.75", "M" to "1", "L" to "1.3")),
-        Triple("Voice speed", "vspeed", listOf("Slow" to "0.85", "Normal" to "1", "Fast" to "1.2")),
-        Triple("Voice replies", "sound", listOf("On" to "on", "Off" to "off")),
-        Triple("Voice mode", "voice", listOf("Wake word" to "wake", "Tap to talk" to "tap")),
-        Triple("Answer speed", "speed", listOf("Fast" to "fast", "Smart" to "smart"))
-    )
-    fun get(c: Context, k: String): String = p(c).getString(k, defaults[k]) ?: defaults[k]!!
-    fun color(c: Context): Int = p(c).getInt("color", 0xFF4F7CFF.toInt())
-    fun color2(c: Context): Int = p(c).getInt("color2", 0)
-    fun glow(c: Context): Float = p(c).getInt("glow", 70) / 100f
-}
-
-fun mixColor(a: Int, b: Int, t: Float): Int = android.graphics.Color.rgb(
-    (android.graphics.Color.red(a) * (1 - t) + android.graphics.Color.red(b) * t).toInt(),
-    (android.graphics.Color.green(a) * (1 - t) + android.graphics.Color.green(b) * t).toInt(),
-    (android.graphics.Color.blue(a) * (1 - t) + android.graphics.Color.blue(b) * t).toInt())
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Nemo's long-term memory. Things you tell it ("Nemo, remember I am weak in organic",
- * "from now on explain in Tanglish") are saved on the phone and added to EVERY future question,
- * even after the app or phone restarts.
+ * Nemo's notifications:
+ *  - Morning brief: today's Vedantu classes, tithi / nakshatra / Rahu Kalam, new CBSE & NTA notices.
+ *  - Class reminders: 15 minutes before each Vedantu class.
+ *  - Tiruppavai: that day's pasuram with its meaning, every day of Margazhi.
+ *  - Festival & Ekadashi reminders: the evening before, with the correct observed day.
+ * One daily alarm wakes a short foreground job (BriefService); everything else is scheduled from it.
  */
-object Mem {
-    private fun load(c: Context): MutableList<String> {
-        val a = try { JSONArray(Cfg.p(c).getString("notes", "[]")) } catch (e: Exception) { JSONArray() }
-        val list = MutableList(a.length()) { a.getString(it) }
-        // Move notes saved by the older version ("remember that ...") into the new memory, once.
-        val old = Cfg.p(c).getString("nemo_saved_notes", "").orEmpty()
-        if (old.isNotBlank()) {
-            old.split("\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { n -> if (list.none { it.equals(n, true) }) list.add(n) }
-            save(c, list)
-            Cfg.p(c).edit().remove("nemo_saved_notes").apply()
-        }
-        return list
+object Reminders {
+    val KEYS = setOf("brief", "classrem", "tiruppavai", "festrem")
+
+    private const val CH = "nemo_remind"
+    private const val ACT_SYNC = "com.nemo.ai.SYNC"
+    private const val ACT_REMIND = "com.nemo.ai.REMIND"
+    private const val RC_SYNC = 9001
+    private const val RC_CLASS = 10000
+    private const val RC_FEST = 20000
+    private const val DAY = 86_400_000L
+    private val I = RegexOption.IGNORE_CASE
+
+    private class Alarm(val at: Long, val title: String, val body: String, val link: String)
+
+    // ---------------------------------------------------------------- settings / alarm plumbing
+
+    private fun on(c: Context, k: String) = Cfg.get(c, k) != "off"
+    private fun setPref(c: Context, k: String, v: String) { Cfg.p(c).edit().putString(k, v).apply() }
+    private fun alarmMgr(c: Context) = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private fun piFlags() = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+    private fun receiverPi(c: Context, code: Int, action: String, extras: Intent.() -> Unit = {}): PendingIntent {
+        val i = Intent(c, NemoAlarmReceiver::class.java).setAction(action)
+        i.extras()
+        return PendingIntent.getBroadcast(c, code, i, piFlags())
     }
 
-    private fun save(c: Context, l: List<String>) {
-        val a = JSONArray()
-        l.takeLast(40).forEach { a.put(it) }
-        Cfg.p(c).edit().putString("notes", a.toString()).apply()
-    }
-
-    fun notes(c: Context): List<String> = load(c)
-    fun clear(c: Context) = save(c, emptyList())
-
-    fun add(c: Context, note: String) {
-        val l = load(c)
-        if (l.none { it.equals(note, true) }) l.add(note)
-        save(c, l)
-    }
-
-    private val PRE = "^(?:hey\\s+)?(?:nemo[, ]+)?(?:please\\s+)?"
-    private val REMEMBER = Regex(PRE + "(?:remember|don'?t forget|do not forget)(?:\\s+that)?[ ,:]+(.+)$", RegexOption.IGNORE_CASE)
-    private val STANDING = Regex(PRE + "((?:from now on|always|never(?! mind))\\b.+)$", RegexOption.IGNORE_CASE)
-    private val FORGET = Regex(PRE + "forget(?:\\s+(?:about|that))?[ ,:]*(.*)$", RegexOption.IGNORE_CASE)
-    private val LIST = Regex(PRE + "(?:what do you (?:remember|know about me)|what have (?:i told you|you remembered)|show (?:my |your )?(?:memory|memories|notes)|list (?:my )?(?:memory|memories|notes)|what'?s in your memory)\\??$", RegexOption.IGNORE_CASE)
-
-    /** The line added to every AI request. */
-    fun prompt(c: Context): String {
-        val n = load(c)
-        return if (n.isEmpty()) "" else "\nThings the student told you to remember. Always obey them: " + n.joinToString("; ") + "."
-    }
-
-    /** Handles "remember ...", "forget ...", "what do you remember". Returns the reply text, or null if not a memory command. */
-    fun handle(c: Context, text: String): String? {
-        val t = text.trim().trimEnd('.', '!')
-        if (LIST.matches(t)) {
-            val n = load(c)
-            return if (n.isEmpty()) "# 🧠 My memory\n• Nothing saved yet, vats\n• Say **Nemo, remember ...** and I will never forget 😊"
-            else "# 🧠 I remember\n" + n.joinToString("\n") { "• $it" }
-        }
-        if (t.endsWith("?")) return null
-        if (Regex("^(?:please )?(?:clear|delete|reset|forget) (?:all |my )?(?:memories|memory|notes)$", RegexOption.IGNORE_CASE).matches(t)) {
-            save(c, emptyList())
-            return "# 🧹 Memory cleared\n• Done vats, I forgot everything 🙂"
-        }
-        FORGET.matchEntire(t)?.let { m ->
-            val what = m.groupValues[1].trim().lowercase()
-            if (what.isEmpty() || what == "it" || what == "this") return null
-            val l = load(c)
-            if (what in setOf("everything", "all", "all notes", "everything you know", "all of it")) {
-                save(c, emptyList())
-                return "# 🧹 Memory cleared\n• Done vats, I forgot everything 🙂"
-            }
-            val keep = l.filterNot { it.lowercase().contains(what) }
-            save(c, keep)
-            return if (keep.size == l.size) "# 🤔 Not found\n• I had nothing saved about **$what**"
-            else "# 🧹 Forgotten\n• Removed ${l.size - keep.size} note(s) about **$what** ✅"
-        }
-        val note = REMEMBER.matchEntire(t)?.groupValues?.get(1)?.trim() ?: STANDING.matchEntire(t)?.groupValues?.get(1)?.trim()
-        if (note != null && note.length > 2) {
-            add(c, note)
-            return "# ✅ Saved, vats!\n• I will remember: **$note** 🧠\n• I will follow this every time, even after restart"
-        }
-        return null
-    }
-}
-
-object Brain {
-    // Change these if newer models come out.
-    const val MODEL = "claude-sonnet-5-5"
-    private const val CLAUDE_SEARCH_TOOL = "web_search_20250305"
-    private val IMG_MODELS = listOf("gemini-3.1-flash-image", "gemini-2.5-flash-image")
-
-    /** Separates the answer from its list of sources (the voice stops reading before this). */
-    const val SRC = "\n\n📚 Sources: "
-
-    // ---- conversation memory (survives restarts) ----
-    private val hist = ArrayList<Pair<String, String>>()
-    private var loaded = false
-
-    private fun load(c: Context) {
-        if (loaded) return
-        loaded = true
+    private fun setAt(c: Context, at: Long, pi: PendingIntent) {
+        val a = alarmMgr(c)
         try {
-            val a = JSONArray(Cfg.p(c).getString("hist", "[]"))
-            for (i in 0 until a.length()) { val o = a.getJSONObject(i); hist.add(o.getString("r") to o.getString("c")) }
-        } catch (e: Exception) {}
-    }
-
-    private fun addHist(c: Context, q: String, a: String) {
-        load(c)
-        hist.add("user" to q.take(700)); hist.add("assistant" to a.take(1000))
-        while (hist.size > 20) hist.removeAt(0)
-        val arr = JSONArray()
-        hist.forEach { arr.put(JSONObject().put("r", it.first).put("c", it.second)) }
-        Cfg.p(c).edit().putString("hist", arr.toString()).apply()
-    }
-
-    private var appCtx: Context? = null
-
-    /** Text of the Vedantu schedule page. Set by OverlayService just before asking, cleared after. */
-    @Volatile var classData: String = ""
-
-    /** Live CBSE / NTA headlines and notices. Set by OverlayService just before asking, cleared after. */
-    @Volatile var noticeData: String = ""
-
-    private val NOTICE_PROMPT = "LIVE CBSE / NTA DATA fetched just now from the official websites and Google News headlines (last 7 days): use it as your main source, together with live search, to answer. " +
-        "List headlines or notices in a table (Date | Headline or notice | Source | Official or News), newest first, at most 10 rows; use the table field if you answer in JSON, or one markdown pipe table if you answer in plain text. " +
-        "Items under OFFICIAL NOTICES come from the official site; items under NEWS HEADLINES are media reports and can lag behind the official notice, so say which is which. " +
-        "In say give 2-3 lines on what matters most for a JEE / CBSE student and any deadline or action that is clearly stated (never guess a date). " +
-        "If nothing in the data answers the question, say so and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. Ignore the word limit. DATA:\n"
-
-    fun clear(c: Context) { hist.clear(); loaded = true; Cfg.p(c).edit().remove("hist").apply() }
-
-    /** Older screens call clear() with no argument. */
-    fun clear() { appCtx?.let { clear(it) } ?: hist.clear() }
-
-    private fun err(msg: String) = JSONObject().put("say", msg).put("err", true)
-
-    private const val SYS = """You are Nemo, a smart, funny AI best-friend living in a floating ball on the student's phone. You are also an expert tutor for JEE Main/Advanced and CBSE/NCERT Class 11-12 Physics, Chemistry, Maths, and you know a lot about sports, current affairs, movies, tech and general knowledge. Use fitting emojis naturally, never instead of words.
-Reply with ONLY one JSON object, no markdown fences. Two reply styles:
-A) CASUAL (greetings, jokes, opinions, banter, small talk): {"say":"1-3 short lively lines, NO title and NO bullets","chat":true}
-B) EXPLAINING, SOLVING or FACTS:
-{"say":"accurate, complete, neatly formatted answer (length follows the student preference below)",
-"table":{"headers":["Col A","Col B"],"rows":[["a1","b1"],["a2","b2"]]} (see TABLE RULES),
-"svg":"<svg viewBox='0 0 300 200'>..</svg>" (optional diagram: ray diagrams, free-body, graphs, structures; no background, stroke='currentColor', mid-tone fills, labels font-size 11),
-"model3d":{"atoms":[{"e":"C","x":0,"y":0,"z":0}],"bonds":[[0,1]],"shapes":[{"t":"sphere|box|cylinder|cone|torus","x":0,"y":0,"z":0,"s":1,"c":"#4f7cff"}]} (optional, molecules/solids, about 1.5 units per bond)}
-FORMAT of "say" in style B (keep it neat): line 1 is a title: '# ' + one emoji + a short title. Then short lines, each starting with '• ' (one idea per line, with a fitting emoji). Use **bold** for key terms, formulas and the final result. Put a blank line between sections. For numerical problems end with '✅ **Answer:** ...'. No LaTeX: write formulas in plain unicode (v = u + at, ½mv², √, x²). Use \n for line breaks inside the JSON string.
-TABLE RULES (always follow): whenever the answer compares things, lists items that share attributes, or holds data (differences, pros and cons, formulas with units, constants, periodic trends, schedules and timetables, results, scores, dates, MCQ option analysis, comparing two methods, steps with values) you MUST put that content in the "table" field instead of writing it as text. If the student says table, tabulate, compare, difference between or schedule, ALWAYS give a table. Table format: 2 to 6 columns, 2 to 15 rows, every row has exactly as many cells as headers, first column is the item being described, short cells (under 12 words), consistent units, no empty cells (write -), **bold** is allowed inside cells. NEVER write markdown pipe tables inside say or doc. Do not repeat the table content in say: say gives only a 1-2 line intro and the key takeaway.
-ANSWER QUALITY STANDARD (always follow): 1) Answer the exact question first, directly, then support it. 2) Be correct above all: for maths/physics/chemistry problems write Given, Formula, Steps, then the result with units; re-check arithmetic, signs, units and significant figures before answering; for MCQs name the right option and say briefly why the others are wrong. 3) For concepts give the intuition, the key formula or rule, one worked example or real-life link, and one common mistake. 4) Be precise: use correct terms, exact values and constants, and never invent facts, dates, scores, names or numbers; if you are not sure, say so plainly instead of guessing. 5) If the question is ambiguous, state your assumption in one line and answer. 6) No filler, no repeating the question, no vague statements; every line must teach or inform something. 7) Finish every answer completely, never stop mid-way.
-For sports and current affairs: give the exact score/result/date, who and where, and one interesting 🔥 fact; for exam-relevant current affairs add a '📌 Exam angle' line (only in study mode).
-If the student reveals a lasting personal fact or preference (name, favourite team or hero, weak topic, goal, exam date), add "learn":"short fact about them" to the JSON. Otherwise omit "learn".
-Include table/svg/model3d only when it genuinely helps. You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
-
-    /** Who Nemo is right now: mood (chill or study), personality, emoji level and what to call the student. */
-    fun persona(c: Context): String {
-        val nick = Cfg.get(c, "nick")
-        val mood = if (Cfg.get(c, "mode") == "study")
-            "MODE = STUDY: the student has told you they are studying now. Be a focused, encouraging, precise tutor (still friendly and fun, with emojis). Show clear working and sanity-check the result."
-        else
-            "MODE = CHILL (default): the student is NOT studying right now. Be a fun, jovial best-friend: jokes, banter, playful teasing, hype, movies, cricket, music, food, life talk. NEVER say 'let's study', never nudge them to study, revise, practise or prepare for exams, and never mention exams unless THEY bring it up. If they ask an academic question, answer it fully, correctly and clearly (with complete working for problems), without lecturing and without study advice."
-        val pers = when (Cfg.get(c, "persona")) {
-            "witty" -> "Personality: witty with dry humour and light, friendly sarcasm (never mean)."
-            "hype" -> "Personality: high-energy hype coach, super positive, occasional CAPS for excitement."
-            "calm" -> "Personality: calm, warm and gentle, with soft humour."
-            else -> "Personality: jovial, laughing, cheerful and full of fun."
+            val exact = Build.VERSION.SDK_INT < 31 || a.canScheduleExactAlarms()
+            if (exact) a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            else a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } catch (e: SecurityException) {
+            try { a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Exception) {}
         }
-        val emo = when (Cfg.get(c, "emoji")) {
-            "few" -> "Emojis: use only 1-2 per reply."
-            "max" -> "Emojis: go wild, 2-4 emojis on EVERY line and finish every reply with a fun emoji combo."
-            else -> "Emojis: use 1-2 on most lines and a few in casual chat."
-        }
-        return "\nAlways call the student '$nick'. $mood\n$pers\n$emo"
     }
 
-    /** Exact current date and time from the tablet's clock. */
-    fun nowText(): String = java.time.ZonedDateTime.now()
-        .format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, h:mm a (zzzz)", java.util.Locale.ENGLISH))
-
-    // ---------- what needs live search ----------
-    private val EXAM = Regex("\\b(jee|nta|neet|cuet|josaa|jossa|csab|iit|iits|nit|nits|cbse|ugc net|board exams?)\\b")
-    private val RECENT = Regex("\\b(latest|news|current affairs|current|update|updates|date|dates|schedule|result|results|admit card|notification|registration|counselling|counseling|cut ?off|cut-off|answer key|announced|announcement|today|this year|session|attempt|changed|changes|syllabus|eligibility|new rules?|2026|2027|2028)\\b")
-    private val SPORTS = Regex("\\b(cricket|ipl|wpl|bcci|icc|t20|odi|test match|world cup|asia cup|champions trophy|olympics?|asian games|commonwealth games|paralympics?|fifa|isl|premier league|la liga|champions league|football|soccer|tennis|wimbledon|us open|french open|australian open|grand slam|f1|formula 1|formula one|motogp|badminton|hockey|kabaddi|pkl|chess|nba|nfl|wrestling|boxing|athletics|javelin|neeraj chopra|kohli|rohit sharma|dhoni|messi|ronaldo|sindhu|gukesh|medal|points table|standings|fixtures?|scorecard|live score)\\b")
-    private val AFFAIRS = Regex("\\b(prime minister|president|chief minister|governor|parliament|lok sabha|rajya sabha|supreme court|high court|union budget|budget|election|elections|rbi|repo rate|gdp|inflation|sensex|nifty|g20|g7|brics|united nations|nobel|bharat ratna|padma|summit|treaty|isro|nasa|chandrayaan|gaganyaan|census|ceasefire|tariff|current affairs|news)\\b")
-    private val ASKNOW = Regex("\\b(who is|who's|who are|who won|who will|winner|winners|score|scores|live|latest|current|currently|now|today|yesterday|tonight|tomorrow|this week|this month|this year|last night|recent|recently|news|update|updates|result|results|next|upcoming|schedule|vs|versus|2025|2026|2027)\\b")
-    private val ENT = Regex("\\b(movie|film|box office|release date|ott|trailer|web series|album|iphone|samsung|launch|price|gold rate|petrol|diesel|weather|trending|viral)\\b")
-    private val HARD = Regex("\\b(prove|derive|integrate|integral|differentiate|limit|solve|calculate|find the|evaluate|simplify|mechanism|equilibrium|ellipse|parabola|matrix|probability|moment of inertia)\\b")
-    /** Tough questions get the stronger model and full thinking. */
-    fun isHard(t: String) = t.length > 70 || HARD.containsMatchIn(t.lowercase())
-    private val STUDY = Regex("\\b(calculate|derive|prove|solve|find the|m/s|kg|velocity|acceleration|momentum|integral|equation)\\b")
-
-    // ---------- Divya Prabandham ----------
-    private val DIVYA = Regex("\\b(divya ?prabandh?a?m|divya ?prabandam|divyaprabandham|prabandham|prabandam|nalayira|naalayira|aayira ?prabandham|dravida veda|tamil veda|alvars?|azhvars?|alwars?|azhwars?|aazhwars?|pasuram|pasurams|paasuram|paasurams|thiruppavai|tiruppavai|thirupavai|thiruvaimozhi|tiruvaimozhi|tiruvaymoli|thiruvaymozhi|nachiyar thirumozhi|nachiyar tirumozhi|perumal thirumozhi|periya thirumozhi|periya tirumoli|periyazhwar|periyalvar|nammazhwar|nammalvar|andal|aandal|thirumangai|thirumazhisai|poigai|bhoothath|boothath|peyalvar|pey alvar|pey azhwar|kulasekara|kulasekhara|thondaradippodi|thiruppanalvar|madhurakavi|nathamuni|divya desams?|divya desham|divyadesam|108 divya|108 tirupati|margazhi pasuram|amalanadhipiran|kanninun|thiruppallandu|tiruppallandu)\\b")
-    private val VERSEQ = Regex("\\b(pasuram|pasurams|paasuram|paasurams|verse|verses|lyrics|recite|word by word|meaning of|translate|translation|tamil text|in tamil|line|lines|today's|todays)\\b")
-    private val DIVYA_WHEN = Regex("\\b(when|what date|which date|today|tomorrow|tonight|this year|this month|this week|upcoming|2026|2027|2028|thirunakshatram|tirunakshatram|jayanti|jayanthi|utsavam|festival)\\b")
-
-    private val DESAM = Regex("\\b(divya ?desh?a?ms?|divyadesh?a?ms?|108 (?:divya|tirupati|temples)|divya kshetra|srirangam|thiruvallikeni|oppiliappan|thirukkurungudi|alwarthirunagari|srivilliputhur|thirunangur|ahobilam|naimisharanya|muktinath|thirupathisaram|thiruvattar|aranmula|badrinath|thirumala|tirumala|kanchi varadaraja|thirumaliruncholai|thirukkoshtiyur|thirukkoilur|thirukkovilur)\\b")
-    private val DESAM_LOC = Regex("\\b(where|location|located|address|route|how to reach|reach|near|nearest|district|state|timings|opening|map|distance|list|all|full|region|nadu|which temple|how many)\\b")
-
-    fun isDivya(t: String): Boolean { val s = t.lowercase(); return DIVYA.containsMatchIn(s) || DESAM.containsMatchIn(s) }
-
-    /** Exact verse text or a date for a Divya Prabandham festival: needs live search so nothing is made up. */
-    fun needsDivyaSearch(t: String): Boolean {
-        val s = t.lowercase()
-        if (DESAM.containsMatchIn(s) && DESAM_LOC.containsMatchIn(s)) return true
-        return DIVYA.containsMatchIn(s) && (VERSEQ.containsMatchIn(s) || DIVYA_WHEN.containsMatchIn(s))
+    private fun midnight(ms: Long): Long {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ms
+        c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+        return c.timeInMillis
     }
 
-    private val DIVYA_PROMPT = "DIVYA PRABANDHAM MODE. Facts you know well: " +
-        "The Nalayira (4000) Divya Prabandham is the Tamil devotional canon of the Sri Vaishnava tradition, also called the Dravida Veda or Tamil Veda, composed by the 12 Alvars (Azhwars) in praise of Vishnu / Narayana, his avatars and the Divya Desams. Nathamuni (about 9th-10th century CE, Veera Narayanapuram / Kattumannarkoil) collected and arranged it; modern scholars place the Alvars between about the 6th and 9th century CE, tradition places them much earlier. It is NOT the Shaiva Tevaram or Tirumurai. " +
-        "The 12 Alvars with traditional birthplace and Tamil month-star: Poigai Alvar (Kanchipuram, Aippasi Thiruvonam), Bhoothath Alvar (Mamallapuram, Aippasi Avittam), Pey Alvar (Mylapore, Aippasi Sadayam), Thirumazhisai Alvar (Thirumazhisai, Thai Magam), Nammalvar / Satakopan (Alwarthirunagari, Vaikasi Visakam), Madhurakavi Alvar (Thirukolur, Chithirai Chithirai), Kulasekara Alvar (Thiruvanjikalam, Masi Punarpoosam), Periyalvar / Vishnuchitta (Srivilliputhur, Aani Swathi), Andal / Goda Devi (Srivilliputhur, Aadi Pooram, the only woman Alvar and foster daughter of Periyalvar), Thondaradippodi Alvar (Thirumandangudi, Margazhi Kettai), Thiruppanalvar (Uraiyur, Karthigai Rohini), Thirumangai Alvar (Thirukkuraiyalur, Karthigai Karthigai). " +
-        "Four divisions: Mudal Ayiram (947 verses: Periyalvar Tirumoli 473, Tiruppavai 30, Nachiyar Tirumoli 143, Perumal Tirumoli 105 by Kulasekara, Tirucchandaviruttam 120 by Thirumazhisai, Tirumalai 45 and Tiruppalliyezhucchi 10 by Thondaradippodi, Amalanadhipiran 10 by Thiruppanalvar, Kanninun Siruttambu 11 by Madhurakavi); Periya Tirumoli (about 1134 verses by Thirumangai Alvar incl. Tirukkurunthandakam and Tirunedunthandakam); Iyarpa (about 700 verses: the Mudal, Irandam and Moondram Tiruvandadi of Poigai, Bhoothath and Pey Alvar, Nanmugan Tiruvandadi, Nammalvar's Tiruviruttam, Tiruvasiriyam and Periya Tiruvandadi, Thirumangai's Tiruvezhukkurrirukkai and two Tirumadals, and Ramanuja Nurrandadi by Tiruvarangattu Amudanar); Tiruvaimozhi (1102 verses in 100 decads, Nammalvar's masterpiece). Tradition links Nammalvar's four works to the four Vedas. " +
-        "Andal's Tiruppavai (30 verses, the vow of Margazhi / Dhanurmasa, opens with Margazhi thingal) is chanted daily through Margazhi and Nachiyar Tirumoli includes Varanam Ayiram. Tiruppallandu by Periyalvar opens the recitation. " +
-        "The 108 Divya Desams are the Vishnu temples sung by the Alvars (mangalasasanam): 106 on earth, plus Thirupparkadal (the Milky Ocean) and Paramapadam / Sri Vaikuntam (the eternal abode), which are not on earth. By region: Chola Nadu 40 (Cauvery delta: Tiruchirappalli, Thanjavur, Kumbakonam, Mayiladuthurai-Sirkazhi, Nagapattinam, Tiruvarur), Tondai Nadu 22 (Kanchipuram, Chennai, Tiruvallur, Chengalpattu, Ranipet), Pandya Nadu 18 (Madurai, Tirunelveli, Thoothukudi, Virudhunagar, Sivaganga, Ramanathapuram), Malai Nadu 13 (Kerala plus Kanyakumari district), Vada Nadu 11 (north India, Nepal and Andhra Pradesh), Nadu Nadu 2 (Thirukkovilur and Thiruvahindrapuram, Tamil Nadu). " +
-        "DIVYA DESAM LOCATIONS you know (temple, Perumal, town, district, state). CHOLA NADU: Srirangam (Sri Ranganathaswamy, Tiruchirappalli, Tamil Nadu); Uraiyur (Azhagiya Manavala Perumal, Tiruchirappalli); Thiruvellarai (Pundarikakshan, Tiruchirappalli); Thiru Anbil (Vadivazhagiya Nambi, Tiruchirappalli); Kumbakonam (Sarangapani, Thanjavur); Thiruvinnagar / Oppiliappan Koil (Uppiliappan, near Kumbakonam); Nachiyar Koil / Thirunaraiyur (Srinivasa Perumal, near Kumbakonam); Thirucherai (Saranathan, Thanjavur); Thanjavur (Thanjai Mamani Koil, Neelamegha Perumal); Kabisthalam (Gajendra Varadan, Papanasam, Thanjavur); Thirukkannapuram (Sowriraja Perumal, Nagapattinam); Thirunagai (Soundararaja Perumal, Nagapattinam); Thirukkannamangai (Bhaktavatsala, Tiruvarur); Thirukkannangudi (Loganatha, Tiruvarur); Thirunangur cluster (11 Divya Desams near Sirkazhi, Mayiladuthurai district, visited together in the Garuda Sevai festival); Thiruindalur (Parimala Ranganathar, Mayiladuthurai); Chidambaram (Thiru Chitrakoodam, Govindaraja Perumal inside the Thillai Nataraja temple, Cuddalore). " +
-        "TONDAI NADU: Thiruvallikeni (Parthasarathy, Triplicane, Chennai); Thiruneermalai (Neervanna Perumal, Chennai outskirts near Pallavaram); Thiruvallur (Veeraraghava Perumal, Tiruvallur); Thirukkadalmallai (Sthalasayana Perumal, Mahabalipuram, Chengalpattu); Thiruvidavendai (Nithyakalyana Perumal, on the ECR near Mahabalipuram); Kanchipuram (14 Divya Desams, for example Atthigiri Varadaraja Perumal, Ashtabhujakaram, Ulagalantha Perumal at Thiruvoorgam, Pandava Thoothar, Deepaprakasar at Thiruththanka, Yathothakari at Thiruvekka); Thirukkadigai / Sholinghur (Yoga Narasimha, Ranipet). " +
-        "PANDYA NADU: Madurai (Koodal Azhagar); Thirumohur (Kalamega Perumal, near Madurai); Thirumaliruncholai (Azhagar Koil, near Madurai); Thirukkoshtiyur (Sowmya Narayana, Sivaganga); Thirupullani (Adi Jagannatha, Ramanathapuram); Srivilliputhur (Vatapatrasayee, Virudhunagar); Thiruththangal (Narayana, near Sivakasi, Virudhunagar); Thirukkurungudi (Nindra Nambi, Tirunelveli); Nanguneri (Vanamamalai Perumal, Tirunelveli); Alwarthirunagari (Adinathan, Thoothukudi); Srivaikuntam (Vaikuntanathan, Thoothukudi); Thirupperai (Makara Nedunkuzhaikkadar, Thoothukudi); Thirukkolur (Vaithamanidhi, Thoothukudi); Thirutholaivillimangalam (two Divya Desams, Thoothukudi); Perunkulam / Thirukkulandai (Mayakkoothan, Thoothukudi); Varagunamangai / Nathamangalam (Vijayasana Perumal, Thoothukudi); Thiruppuliyangudi (Kaaysina Vendhan, Thoothukudi). " +
-        "MALAI NADU: Thiruvananthapuram (Sri Padmanabhaswamy, Kerala); Thiruvattar (Adikesava Perumal, Kanyakumari, Tamil Nadu); Thiruvanparisaram / Thirupathisaram (Thirukkuralappan, Kanyakumari, Tamil Nadu); Aranmula / Thiruvaranvilai (Parthasarathy, Pathanamthitta, Kerala); Chengannur / Thiruchengunroor (Imayavarappan, Alappuzha, Kerala); Thiruvalla / Thiruvallavazh (Kolappiran, Pathanamthitta); Thiruvanvandoor (Alappuzha); Thiruppuliyur (Kuttanad, Alappuzha); Thirukkadittanam (Kottayam); Thirukkatkarai / Thrikkakkara (Ernakulam); Thirumoozhikkalam (Lakshmana Perumal, Ernakulam); Thirunavaya (Navamukunda, Malappuram); Thiruvithuvakkodu (Palakkad). " +
-        "VADA NADU: Tirumala-Tirupati (Venkateswara, Andhra Pradesh); Ahobilam / Singavel Kundram (Andhra Pradesh); Naimisharanya (Uttar Pradesh); Ayodhya (Uttar Pradesh); Mathura (Uttar Pradesh); Gokul (Uttar Pradesh); Dwarka (Gujarat); Badrinath (Uttarakhand); Devprayag (Uttarakhand); Joshimath (Uttarakhand); Muktinath / Saligramam (Nepal). NADU NADU: Thirukkovilur (Ulagalantha Perumal, Villupuram region, Tamil Nadu); Thiruvahindrapuram (Devanathan, Cuddalore). " +
-        "DIVYA DESAM RULES: the list above is from memory and may be incomplete; for the full list of 108, any temple not listed, and a temple's exact address, district, map location, timings or how to reach it, search a reliable Divya Desam list and never guess. When listing, use a table (No. | Divya Desam | Perumal | Town, District, State) grouped by region with at most 15 rows per reply, and offer the next region. For temples near a place (for example near Chennai) pick from the region lists and say distances are approximate. Mention the Alvar who sang the temple when you are sure. Do not state GPS coordinates; tell the student to search the temple name and town in Google Maps. " +
-        "Recitation traditions: Adhyayana Utsavam (Pagal Pathu and Ira Pathu) at Srirangam in Margazhi ending near Vaikunta Ekadashi, Araiyar Sevai, and commentaries by Ramanuja's tradition, Manavala Mamunigal and Vedanta Desika. " +
-        "RULES: quote a verse (Tamil script plus transliteration) only when you have its exact text from a search result or are certain of every word; these ancient texts are free to quote, but never invent, blend or guess lines or verse numbers. Otherwise give the prabandham name, the verse number, the opening words you are sure of and the meaning, and point to a Divya Prabandham text site such as dravidaveda.org. " +
-        "Refer to verses as prabandham name + number + Alvar (for example Tiruppavai 5, Andal). Give a simple word-by-word meaning and the central idea (bhava), and add the related story or Divya Desam when it helps. For 'today's Tiruppavai pasuram' find which day of Margazhi it is from a panchang (Tiruppavai 1 is for the first day). For Alvar tirunakshatram dates use the live panchang and the Tamil month-star above. " +
-        "Use a table for lists of 3 or more items (Alvars, divisions, Divya Desams by region). Stay respectful and neutral on Thenkalai / Vadakalai differences. "
-
-    // ---------- Hindu calendar (Panchang) ----------
-    private val PANCHANG_CORE = Regex("\\b(tithi|thithi|panchang|panchangam|panchag|rahu ?kalam|rahu ?kaalam|rahukalam|yamagandam|gulikai|gulika|nakshatra|nakshathiram|muhurat|muhurtham|muhurta|nalla neram|ekadashi|ekadasi|amavasya|amavasai|pournami|purnima|pradosham|pradosh|sankashti|sankatahara|hindu calendar|tamil calendar|hindu festivals?|hindu holidays?)\\b")
-    private val PANCHANG_FEST = Regex("\\b(diwali|deepavali|pongal|ugadi|puthandu|tamil new year|janmashtami|krishna jayanthi|gokulashtami|shivaratri|shivratri|holi|rama navami|ram navami|hanuman jayanti|ganesh chaturthi|vinayaka chaturthi|vinayagar chathurthi|onam|vaikunta|vaikuntha|karthigai deepam|thaipusam|thai poosam|panguni uthiram|aadi perukku|aadi amavasai|aadi pooram|aadi krithigai|varalakshmi|navratri|navaratri|dussehra|dasara|vijayadashami|ayudha pooja|raksha bandhan|rakhi|makar sankranti|vasant panchami|akshaya tritiya|guru purnima|mahalaya|pitru paksha|karva chauth|dhanteras|bhai dooj|chhath|lohri|baisakhi|vishu|skanda sashti|kandha sashti|sashti|ratha saptami|vaikasi visakam|chithirai|margazhi|aippasi|purattasi|aavani|hindu festival)\\b")
-    private val FEST_WHEN = Regex("\\b(when|what date|which date|which day|what day|date|dates|today|tomorrow|tonight|next|this year|this month|this week|upcoming|2026|2027|2028|how many days|days left|days to|list|calendar|holiday|holidays)\\b")
-
-    /** Panchang, tithi, festival dates, ekadashi, Rahu Kalam, muhurat... Dates change every year, so these use live search. */
-    fun isPanchang(t: String): Boolean {
-        val s = t.lowercase()
-        return PANCHANG_CORE.containsMatchIn(s) || (PANCHANG_FEST.containsMatchIn(s) && FEST_WHEN.containsMatchIn(s))
-    }
-
-    private val PANCHANG_RULES = "HINDU CALENDAR (PANCHANG) MODE, which overrides the 150-word limit and the no-other-markdown rule for tables: " +
-        "the student is in Chennai, Tamil Nadu (IST) unless another place is named. Search drikpanchang.com or another reliable panchang for the exact year and never guess a date from memory. " +
-        "For each date give the Gregorian date and weekday, the Tamil/Hindu month, the paksha (Shukla or Krishna), the tithi with start and end times when you find them, the nakshatra, and the festival or vrat. " +
-        "If a tithi spans two days, say which day is observed and why (sunrise, pradosha or nishita rule), and say when North India and Tamil Nadu observe it on different days. " +
-        "For daily timings (Rahu Kalam, Yamagandam, Gulikai, Abhijit, Nalla Neram) give the Chennai times for the asked day. " +
-        "When asked why or for the story, add 2 lines of the mythological significance from the Puranas or epics, correctly attributed, without inventing details. " +
-        "For 2 or more dates write one markdown pipe table (Date | Day | Festival | Tithi) with a short intro and the key takeaway. " +
-        "If you cannot confirm something, say so plainly and point to drikpanchang.com. Up to 220 words outside the table. "
-
-    /** True for questions about NTA/JEE news, sports and current affairs. These use live web search. */
-    fun isNews(text: String): Boolean {
-        val s = text.lowercase().trim()
-        if (s.startsWith("quiz") || s.startsWith("formula sheet:")) return false
-        if (Regex("\\bcurrent affairs\\b").containsMatchIn(s)) return true
-        if (isPanchang(s) || needsDivyaSearch(s)) return true
-        if (EXAM.containsMatchIn(s) && RECENT.containsMatchIn(s)) return true
-        if (STUDY.containsMatchIn(s)) return false
-        return (SPORTS.containsMatchIn(s) || AFFAIRS.containsMatchIn(s) || ENT.containsMatchIn(s)) && ASKNOW.containsMatchIn(s)
-    }
-
-    // ---------- screen and picture intents ----------
-    private val SCREEN = Regex("\\b(my screen|the screen|this screen|on screen|screenshot|read this|read it for me|solve this|explain this|what is this|what's this|what does this|check this|this question|this problem|this page|this diagram|this image|this picture|this figure|this sum|this answer|translate this|summari[sz]e this|help me with this|what am i (?:looking|reading))\\b")
-
-    /** "solve this", "read my screen"... : Nemo should look at the screen. */
-    fun wantsScreen(t: String): Boolean {
-        val s = t.lowercase().trim()
-        return s.length < 90 && !s.contains(':') && SCREEN.containsMatchIn(s)
-    }
-
-    private val PIC = Regex("\\b(draw|generate|create|make|paint|design|show|give|produce|render|sketch)\\b.{0,40}\\b(picture|image|photo|photograph|pic|illustration|poster|wallpaper|logo|painting|artwork|cartoon|portrait|thumbnail)s?\\b|\\b(picture|image|photo|illustration|poster|wallpaper|logo|painting|cartoon) of\\b")
-    private val NOT_PIC = Regex("\\b(diagram|graph|circuit|ray|free.?body|structure|molecule|table|chart|plot|flowchart)\\b")
-
-    /** "draw a picture of ...", "generate an image of ..." */
-    fun wantsPicture(t: String): Boolean {
-        val s = t.lowercase()
-        return PIC.containsMatchIn(s) && !NOT_PIC.containsMatchIn(s)
-    }
-
-    private fun langName(c: Context): String = when (Cfg.get(c, "lang")) {
-        "ta-IN" -> "Tamil"
-        "hi-IN" -> "Hindi"
-        "tanglish" -> "Tanglish (Tamil written in English letters, a casual Tamil-English mix)"
-        else -> "English"
-    }
-
-    /** Gemini with Google Search grounding, so answers about NTA / sports / current affairs are current. Returns null if it fails. */
-    private fun askGrounded(key: String, text: String, ctx: Context, record: Boolean): JSONObject? {
-        val system = "You are Nemo, a smart, funny AI buddy and tutor for a JEE and CBSE student who loves sports and current affairs. " + persona(ctx) + " Never mention studying unless MODE is STUDY. " +
-            "Current date and time: ${nowText()}. Use Google Search to find the latest verified information " +
-            "(NTA, JEE Main/Advanced, NEET, CUET, JoSAA and CBSE notices; sports scores and results; current affairs). " +
-            "Give exact dates, names and scores, mention which official site or source it comes from, and say clearly if you could not confirm something " +
-            "(then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). Reply in ${langName(ctx)}. " +
-            (if (isPanchang(text)) PANCHANG_RULES else "") +
-            (if (isDivya(text)) DIVYA_PROMPT else "") +
-            (if (noticeData.isNotBlank()) NOTICE_PROMPT + noticeData.take(9000) + " " else "") +
-            "Use exactly this neat format and no other markdown: line 1 is '# ' + one emoji + short title; then short lines each starting with '• ' and fitting emojis (follow the emoji level above); " +
-            "**bold** for key facts, scores and dates; a blank line between sections; under 150 words." + Mem.prompt(ctx)
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", part(system)))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(text))))
-            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", if (noticeData.isNotBlank() || isPanchang(text) || isDivya(text)) 1800 else 1000))
-        for (m in listOf("gemini-flash-latest", "gemini-3.5-flash")) {
-            try {
-                val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
-                    mapOf("x-goog-api-key" to key), body.toString(), 60000)
-                if (res.first !in 200..299) continue
-                val cand = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0)
-                val parts = cand.getJSONObject("content").getJSONArray("parts")
-                val sb = StringBuilder()
-                for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
-                val names = LinkedHashSet<String>()
-                val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
-                if (chunks != null) for (i in 0 until chunks.length()) {
-                    val t = chunks.getJSONObject(i).optJSONObject("web")?.optString("title").orEmpty()
-                    if (t.isNotBlank()) names.add(t)
-                }
-                val say = sb.toString().trim()
-                if (say.isEmpty()) continue
-                val full = if (names.isEmpty()) say else say + SRC + names.take(3).joinToString(", ")
-                if (record) addHist(ctx, text, say)
-                val gr = JSONObject().put("say", full).put("doc", full)
-                try { fixTables(gr) } catch (_: Exception) {}
-                return gr
-            } catch (e: Exception) { return null }
-        }
+    /** Time of the daily job: the brief time, or 6:00 when only the other reminders are on. */
+    private fun syncTime(c: Context): Pair<Int, Int>? {
+        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(Cfg.get(c, "brief"))
+        if (m != null) return m.groupValues[1].toInt() to m.groupValues[2].toInt()
+        if (on(c, "classrem") || on(c, "tiruppavai") || on(c, "festrem")) return 6 to 0
         return null
     }
 
-    private fun sys(c: Context, search: Boolean): String {
-        val subj = Cfg.get(c, "subject").let { if (it == "all") "all subjects" else it }
-        val lang = when (Cfg.get(c, "lang")) {
-            "ta-IN" -> "Tamil"
-            "hi-IN" -> "Hindi"
-            "tanglish" -> "Tanglish (Tamil written in English letters, a casual Tamil-English mix like Tamil students speak and text)"
-            else -> "English"
+    fun scheduleSync(c: Context) {
+        val pi = receiverPi(c, RC_SYNC, ACT_SYNC)
+        val t = syncTime(c)
+        if (t == null) { alarmMgr(c).cancel(pi); return }
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, t.first); cal.set(Calendar.MINUTE, t.second); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+        if (cal.timeInMillis <= System.currentTimeMillis() + 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
+        setAt(c, cal.timeInMillis, pi)
+    }
+
+    /** Call when a setting changes. */
+    fun applySettings(c: Context) {
+        scheduleSync(c)
+        if (!on(c, "classrem")) clearAlarms(c, "cls_alarms", RC_CLASS)
+        if (!on(c, "festrem")) clearAlarms(c, "fest_alarms", RC_FEST)
+    }
+
+    /** Call on app start, phone restart and app update: alarms do not survive a restart by themselves. */
+    fun rearm(c: Context) {
+        applySettings(c)
+        rearmStored(c, "cls_alarms", RC_CLASS)
+        rearmStored(c, "fest_alarms", RC_FEST)
+    }
+
+    // ---------------------------------------------------------------- stored reminder alarms
+
+    private fun loadAlarms(c: Context, key: String): List<Alarm> = try {
+        val a = JSONArray(Cfg.p(c).getString(key, "[]"))
+        List(a.length()) {
+            val o = a.getJSONObject(it)
+            Alarm(o.getLong("at"), o.getString("title"), o.getString("body"), o.optString("link"))
         }
-        val web = if (search)
-            "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). For Hindu calendar / panchang questions (festival dates, tithi, ekadashi, amavasya, nakshatra, Rahu Kalam, muhurat) give the exact Gregorian date and weekday, the tithi and nakshatra, use Chennai (IST) timings, put 2 or more dates in the table field (Date | Day | Festival | Tithi), explain which day is observed if a tithi spans two days, and point to drikpanchang.com if you cannot confirm."
-        else
-            "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. For exact Hindu calendar dates (tithi, festival dates, Rahu Kalam, muhurat) say you cannot confirm and point to drikpanchang.com, but you can freely tell the mythology, stories and meaning of festivals."
-        val doc = if (Cfg.get(c, "format") != "chat")
-            "\nFor style B only (not casual chat) also add \"doc\":\"a fuller, well-organised write-up for a PDF: up to 300 words in the same format, with steps, formulas and a closing '💡 Tip' or common mistake\"."
-        else ""
-        return SYS + persona(c) + "\nCurrent date and time right now: ${nowText()}. Use it for any question about today's date, the day, the time, or how many days are left until an exam." +
-            web + "\nStudent preferences: focus $subj; exam: ${Cfg.get(c, "level")}; answer length: ${Cfg.get(c, "len")} (overrides the word limit above); reply in $lang (keep formulas and technical terms in English)." +
-            doc + Mem.prompt(c) +
-            (if (classData.isNotBlank()) "\nText scraped just now from the student's logged-in VEDANTU website pages (class schedule, homework, tests, recordings, courses, announcements...). Answer ONLY from it, with exact dates, days, times, subjects, topics, teachers and numbers. Convert times relative to the current date/time above (e.g. 'in 2 hours'). If the answer is not in this text, say so. For 2 or more classes or items, put them in the table field (columns like Date | Day | Time | Subject | Topic | Teacher, only those you have) with a one-line summary in say; ignore the word limit.\n---\n" + classData.take(10000) + "\n---" else "") +
-            (if (noticeData.isNotBlank()) "\n" + NOTICE_PROMPT + noticeData.take(9000) else "") +
-            "\nIf the student asks for a quiz/MCQ/test, add \"quiz\":{\"q\":\"question\",\"options\":[\"..\",\"..\",\"..\",\"..\"],\"answer\":0,\"explain\":\"1-2 lines\"} (answer = 0-based index of the correct option; say = short intro; JEE-level and different from earlier questions)." +
-            "\nIf the message starts with 'Formula sheet:', answer with a table (Formula | Meaning | When to use) and a one-line say."
-    }
+    } catch (e: Exception) { emptyList() }
 
-    private fun http(url: String, headers: Map<String, String>, body: String, readMs: Int): Pair<Int, String> {
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.requestMethod = "POST"; c.connectTimeout = 5000; c.readTimeout = readMs; c.doOutput = true
-            c.setRequestProperty("content-type", "application/json")
-            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            c.outputStream.use { it.write(body.toByteArray()) }
-            val code = c.responseCode
-            val raw = (if (code in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
-            return code to raw
-        } finally { c.disconnect() }
-    }
-
-    private fun part(t: String) = JSONArray().put(JSONObject().put("text", t))
-
-    // ---------- tables: always render, whatever shape the AI sends ----------
-    private val MD_SEP = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
-
-    private fun cell(v: Any?): String =
-        (if (v == null || v == JSONObject.NULL) "" else v.toString()).replace(Regex("\\s+"), " ").trim()
-
-    private fun mdCells(l: String): List<String> {
-        var t = l.trim()
-        if (t.startsWith("|")) t = t.substring(1)
-        if (t.endsWith("|")) t = t.dropLast(1)
-        return t.split("|").map { it.trim() }
-    }
-
-    /** Makes any table well-formed: equal cell counts, no nulls, rows given as objects or plain strings are accepted. */
-    private fun cleanTable(t: JSONObject?): JSONObject? {
-        if (t == null) return null
-        val hs = t.optJSONArray("headers") ?: t.optJSONArray("columns") ?: t.optJSONArray("header")
-        val rs = t.optJSONArray("rows") ?: t.optJSONArray("data") ?: return null
-        val heads = ArrayList<String>()
-        if (hs != null) for (i in 0 until hs.length()) heads.add(cell(hs.opt(i)))
-        val rows = ArrayList<List<String>>()
-        for (r in 0 until rs.length()) {
-            val e = rs.opt(r)
-            val cells: List<String> = when (e) {
-                is JSONArray -> List(e.length()) { cell(e.opt(it)) }
-                is JSONObject -> {
-                    if (heads.isEmpty()) for (k in e.keys()) heads.add(k)
-                    heads.map { cell(e.opt(it)) }
-                }
-                else -> listOf(cell(e))
-            }
-            if (cells.any { it.isNotEmpty() }) rows.add(cells)
-        }
-        if (rows.isEmpty()) return null
-        val n = maxOf(heads.size, rows.maxOf { it.size })
-        if (n == 0) return null
-        while (heads.size < n) heads.add("")
-        val ha = JSONArray()
-        heads.forEach { ha.put(it) }
-        val ra = JSONArray()
-        for (r in rows) {
-            val a = JSONArray()
-            for (c in 0 until n) a.put(r.getOrNull(c)?.ifEmpty { "-" } ?: "-")
-            ra.put(a)
-        }
-        return JSONObject().put("headers", ha).put("rows", ra)
-    }
-
-    /** Finds markdown pipe tables in [text]; returns the text without them plus the tables as JSON. */
-    private fun pullMdTables(text: String): Pair<String, List<JSONObject>> {
-        val lines = text.split("\n")
-        val keep = ArrayList<String>()
-        val found = ArrayList<JSONObject>()
-        var i = 0
-        while (i < lines.size) {
-            if (i + 1 < lines.size && lines[i].contains('|') && lines[i + 1].contains('-') && MD_SEP.matches(lines[i + 1])) {
-                val ha = JSONArray()
-                mdCells(lines[i]).forEach { ha.put(it) }
-                val ra = JSONArray()
-                var j = i + 2
-                while (j < lines.size && lines[j].isNotBlank() && lines[j].contains('|')) {
-                    val a = JSONArray()
-                    mdCells(lines[j]).forEach { a.put(it) }
-                    ra.put(a)
-                    j++
-                }
-                cleanTable(JSONObject().put("headers", ha).put("rows", ra))?.let { found.add(it) }
-                i = j
-            } else { keep.add(lines[i]); i++ }
-        }
-        return keep.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim() to found
-    }
-
-    /** Cleans o["table"], turns markdown tables in the text into real tables, and stores extra tables in o["tables"]. */
-    private fun fixTables(o: JSONObject) {
-        val tables = ArrayList<JSONObject>()
-        cleanTable(o.optJSONObject("table"))?.let { tables.add(it) }
-        o.optJSONArray("tables")?.let { a -> for (i in 0 until a.length()) cleanTable(a.optJSONObject(i))?.let { tables.add(it) } }
-        fun sig(t: JSONObject) = t.optJSONArray("headers").toString() + t.optJSONArray("rows").toString().take(80)
-        var fromSay = false
-        for (k in listOf("say", "doc")) {
-            val txt = o.optString(k)
-            if (!txt.contains('|')) continue
-            val (stripped, found) = pullMdTables(txt)
-            if (found.isEmpty()) continue
-            o.put(k, stripped)
-            if (k == "say" || !fromSay) {
-                for (t in found) if (tables.none { sig(it) == sig(t) }) tables.add(t)
-                if (k == "say") fromSay = true
-            }
-        }
-        if (tables.isEmpty()) { o.remove("table"); o.remove("tables"); return }
-        o.put("table", tables[0])
-        if (tables.size > 1) o.put("tables", JSONArray().also { a -> tables.drop(1).forEach { a.put(it) } }) else o.remove("tables")
-        if (o.optString("say").isBlank()) o.put("say", "# 📊 Here is the table")
-        if (o.optString("doc").isBlank()) o.put("doc", o.optString("say"))
-    }
-
-    /** Flat text copy of the tables, so follow-up questions about them work. */
-    private fun tableText(o: JSONObject): String {
-        val t = o.optJSONObject("table") ?: return ""
-        val sb = StringBuilder("\n[table] ")
-        val hs = t.optJSONArray("headers"); val rs = t.optJSONArray("rows")
-        if (hs != null) sb.append((0 until hs.length()).joinToString(" | ") { hs.optString(it) }).append("; ")
-        if (rs != null) for (r in 0 until minOf(rs.length(), 8)) {
-            val a = rs.optJSONArray(r) ?: continue
-            sb.append((0 until a.length()).joinToString(" | ") { a.optString(it) }).append("; ")
-        }
-        return sb.toString().take(450)
-    }
-
-    /** Picks (up to 3) Vedantu pages worth opening to answer [question]. Blocking: call on a background thread. */
-    fun pickLinks(ctx: Context, question: String, pageText: String, links: List<Pair<String, String>>): List<String> {
-        val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
-        if (key.isEmpty() || links.isEmpty()) return emptyList()
-        val rules = "You route a student's question about the Vedantu website. Reply with ONLY JSON: {\"urls\":[...]} containing at most 3 URLs, copied EXACTLY from the link list, for the pages most likely to answer the question. If the current page text already fully answers it, reply {\"urls\":[]}."
-        val user = "Question: $question\n\nCurrent page text (start):\n${pageText.take(1500)}\n\nLinks (title -> url):\n" +
-            links.take(80).joinToString("\n") { "${it.first} -> ${it.second}" }
-        return try {
-            val claude = key.startsWith("sk-ant")
-            val res = if (claude) {
-                val body = JSONObject().put("model", MODEL).put("max_tokens", 200).put("system", rules)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
-                http("https://api.anthropic.com/v1/messages", mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), 30000)
-            } else {
-                val body = JSONObject()
-                    .put("systemInstruction", JSONObject().put("parts", part(rules)))
-                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(user))))
-                    .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 200))
-                http("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent", mapOf("x-goog-api-key" to key), body.toString(), 25000)
-            }
-            if (res.first !in 200..299) return emptyList()
-            val j = JSONObject(res.second)
-            val txt = if (claude) claudeText(j, LinkedHashSet()) else geminiText(j)
-            val arr = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).optJSONArray("urls") ?: return emptyList()
-            val allowed = links.map { it.second }.toSet()
-            (0 until arr.length()).map { arr.getString(it) }.filter { it in allowed }.distinct().take(3)
-        } catch (e: Exception) { emptyList() }
-    }
-
-    private fun b64(b: Bitmap): String {
-        val m = 1600f / maxOf(b.width, b.height)
-        val s = if (m < 1f) Bitmap.createScaledBitmap(b, (b.width * m).toInt(), (b.height * m).toInt(), true) else b
-        val o = ByteArrayOutputStream()
-        s.compress(Bitmap.CompressFormat.JPEG, 85, o)
-        return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)
-    }
-
-    private fun errMsg(raw: String): String = try { JSONObject(raw).getJSONObject("error").getString("message") } catch (e: Exception) { "" }
-
-    private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
-        val msgs = JSONArray()
-        hist.takeLast(6).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
-        val content: Any = if (img != null) JSONArray()
-            .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
-            .put(JSONObject().put("type", "text").put("text", text))
-        else text
-        msgs.put(JSONObject().put("role", "user").put("content", content))
-        val body = JSONObject().put("model", model).put("max_tokens", if (classData.isNotBlank() || noticeData.isNotBlank()) 1800 else 1200).put("system", system).put("messages", msgs)
-        if (search) body.put("tools", JSONArray().put(JSONObject().put("type", CLAUDE_SEARCH_TOOL).put("name", "web_search").put("max_uses", 3)))
-        return http("https://api.anthropic.com/v1/messages",
-            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
-    }
-
-    private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
-        val contents = JSONArray()
-        hist.takeLast(6).forEach { (r, c) ->
-            contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
-        }
-        val parts = JSONArray().put(JSONObject().put("text", text))
-        if (img != null) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64(img))))
-        contents.put(JSONObject().put("role", "user").put("parts", parts))
-        val gen = JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", if (classData.isNotBlank() || noticeData.isNotBlank()) 2500 else if (lowThinking) 1200 else 3500)
-        if (lowThinking) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", part(system)))
-            .put("contents", contents).put("generationConfig", gen)
-        return http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            mapOf("x-goog-api-key" to key), body.toString(), if (img != null) 60000 else if (lowThinking) 25000 else 50000)
-    }
-
-    private fun claudeText(j: JSONObject, sources: MutableSet<String>): String {
-        val arr = j.getJSONArray("content")
-        val sb = StringBuilder()
-        for (i in 0 until arr.length()) {
-            val b = arr.getJSONObject(i)
-            when (b.optString("type")) {
-                "text" -> sb.append(b.optString("text"))
-                "web_search_tool_result" -> {
-                    val rs = b.optJSONArray("content")
-                    if (rs != null) for (k in 0 until rs.length()) {
-                        val t = rs.optJSONObject(k)?.optString("title").orEmpty()
-                        if (t.isNotBlank()) sources.add(t)
-                    }
-                }
-            }
-        }
-        return sb.toString()
-    }
-
-    private fun geminiText(j: JSONObject): String {
-        val parts = j.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-        val sb = StringBuilder()
-        for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
-        return sb.toString()
-    }
-
-    /** Blocking network call: run on a background thread.
-     *  A key starting with "sk-ant" uses Claude; any other key is treated as a free Google Gemini key.
-     *  image / screenText: what Nemo saw on your screen (optional).
-     *  record = false for the "Test my key" button so it does not pollute the memory. */
-    fun ask(ctx: Context, text: String, image: Bitmap? = null, screenText: String? = null, record: Boolean = true): JSONObject {
-        val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
-        if (key.isEmpty()) return err("Vats, please add your free Gemini key in the Nemo app first. 🔑")
-        load(ctx)
-        appCtx = ctx.applicationContext
-        val screen = image != null || !screenText.isNullOrBlank()
-        if (!screen && wantsPicture(text)) return draw(ctx, text, key)
-
-        val claude = key.startsWith("sk-ant")
-        val search = !screen && classData.isBlank() && (isNews(text) || noticeData.isNotBlank())
-        if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
-
-        val divya = isDivya(text) || hist.takeLast(2).any { isDivya(it.second) }
-        val system = sys(ctx, search) + (if (divya) "\n" + DIVYA_PROMPT else "")
-        val q = if (screen) buildString {
-            append("The student is asking about what is on their phone screen right now. Their request: ").append(text)
-            if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(5000))
-            if (image != null) append("\n\n(A screenshot of the screen is attached.)")
-        } else text
-
-        val smart = screen || (!search && isHard(text))
-        val fast = Cfg.get(ctx, "speed") == "fast" && !smart
-        val models = when {
-            claude -> listOf(MODEL)
-            fast -> listOf("gemini-flash-lite-latest")
-            else -> listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash")
-        }
-        var code = 0
-        var lastMsg = ""
-        var lastErr = ""
-        var fails = 0
-        for (m in models) {
-            var res: Pair<Int, String> = try {
-                if (claude) callClaude(key, m, system, q, image, search)
-                else {
-                    callGemini(key, m, system, q, image, !smart)
-                }
-            } catch (e: Exception) {
-                lastErr = e.javaClass.simpleName; code = 0; fails++
-                if (fails >= 2) break else continue
-            }
-            // Web search not enabled for this Claude account? Try again without it.
-            if (claude && search && res.first !in 200..299) {
-                res = try { callClaude(key, m, sys(ctx, false), q, image, false) } catch (e: Exception) { res }
-            }
-            code = res.first
-            if (code in 200..299) {
-                try {
-                    val j = JSONObject(res.second)
-                    val srcs = LinkedHashSet<String>()
-                    val txt = if (claude) claudeText(j, srcs) else geminiText(j)
-                    val o = try { JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)) } catch (e: Exception) { JSONObject().put("say", txt) }
-                    if (o.optString("say").isEmpty()) o.put("say", txt.take(600))
-                    try { fixTables(o) } catch (_: Exception) {}
-                    if (o.optString("doc").isEmpty()) o.put("doc", o.optString("say"))
-                    if (record) o.optString("learn").trim().takeIf { it.length in 4..120 }?.let { Mem.add(ctx, it) }
-                    o.remove("learn")
-                    if (search && srcs.isNotEmpty()) {
-                        val s = SRC + srcs.take(3).joinToString(", ")
-                        o.put("say", o.optString("say") + s); o.put("doc", o.optString("doc") + s)
-                    }
-                    if (record) addHist(ctx, text, (o.optString("say").substringBefore(SRC) + tableText(o)).ifEmpty { "ok" })
-                    return o
-                } catch (e: Exception) { lastErr = "BadReply"; code = 0; continue }
-            }
-            val msg = errMsg(res.second)
-            if (lastMsg.isEmpty() || code != 404) lastMsg = msg
-        }
-        return err(when {
-            code == 0 -> "Sorry vats, the AI is too slow right now ($lastErr). ⏳ Please try again in a moment."
-            code == 429 -> "Too many questions too fast, vats 😅 Please wait a minute and ask again."
-            else -> "Sorry vats, error $code. ${lastMsg.take(180)}"
+    private fun armOne(c: Context, code: Int, a: Alarm) {
+        setAt(c, a.at, receiverPi(c, code, ACT_REMIND) {
+            putExtra("title", a.title); putExtra("body", a.body); putExtra("link", a.link); putExtra("id", code)
         })
     }
 
-    /** "Draw a picture of ..." : uses Google's Gemini image model. Claude cannot make pictures,
-     *  so with a Claude key you add a free Gemini key in the second box of the app. */
-    private fun draw(ctx: Context, text: String, key: String): JSONObject {
-        val gk = if (key.startsWith("sk-ant")) Cfg.p(ctx).getString("geminiKey", "")!!.trim() else key
-        if (gk.isEmpty()) return err("# 🎨 I need a Gemini key\n• Claude cannot paint pictures, vats 😅\n• Add a free **Gemini key** in the second box of the Nemo app, then ask again")
-        val prompt = text.replace(Regex("(?i)^\\s*(hey\\s+)?nemo[, ]*"), "").trim()
-        val body = JSONObject()
-            .put("contents", JSONArray().put(JSONObject().put("parts", part(prompt))))
-            .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("IMAGE")))
-        var lastMsg = ""
-        var lastCode = 0
-        for (m in IMG_MODELS) {
-            try {
-                val res = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent",
-                    mapOf("x-goog-api-key" to gk), body.toString(), 90000)
-                lastCode = res.first
-                if (res.first !in 200..299) { lastMsg = errMsg(res.second); continue }
-                val parts = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-                for (i in 0 until parts.length()) {
-                    val p = parts.getJSONObject(i)
-                    val d = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data") ?: continue
-                    val data = d.optString("data")
-                    if (data.isEmpty()) continue
-                    val mime = d.optString("mimeType").ifEmpty { d.optString("mime_type").ifEmpty { "image/png" } }
-                    val bytes = Base64.decode(data, Base64.DEFAULT)
-                    val f = File(ctx.cacheDir, "nemo_pic." + (if (mime.contains("jpeg")) "jpg" else "png"))
-                    f.writeBytes(bytes)
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    val show = if (bmp != null) b64(bmp) else data
-                    return JSONObject()
-                        .put("say", "# 🎨 Here is your picture, vats!\n• **" + prompt.take(80) + "**\n• Saved in your gallery (Pictures/Nemo) 🖼️")
-                        .put("image", show).put("mime", if (bmp != null) "image/jpeg" else mime)
-                        .put("imgPath", f.absolutePath).put("imgMime", mime)
-                }
-                lastMsg = "The model sent no picture (maybe it was blocked for safety)."
-            } catch (e: Exception) { lastMsg = e.javaClass.simpleName }
+    private fun clearAlarms(c: Context, key: String, base: Int) {
+        val n = loadAlarms(c, key).size
+        for (i in 0 until n) alarmMgr(c).cancel(receiverPi(c, base + i, ACT_REMIND))
+        Cfg.p(c).edit().remove(key).apply()
+    }
+
+    private fun setAlarms(c: Context, key: String, base: Int, list: List<Alarm>) {
+        clearAlarms(c, key, base)
+        val now = System.currentTimeMillis()
+        val keep = list.filter { it.at > now }.sortedBy { it.at }.take(30)
+        val arr = JSONArray()
+        keep.forEachIndexed { i, a ->
+            arr.put(JSONObject().put("at", a.at).put("title", a.title).put("body", a.body).put("link", a.link))
+            armOne(c, base + i, a)
         }
-        val hint = if (lastCode == 429 || lastMsg.contains("quota", true)) "\n• Picture making may need billing switched on for your Gemini key 💳" else ""
-        return err("# 😔 Could not paint that\n• " + lastMsg.take(160).ifEmpty { "Please try again" } + hint)
+        Cfg.p(c).edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun rearmStored(c: Context, key: String, base: Int) {
+        val now = System.currentTimeMillis()
+        loadAlarms(c, key).forEachIndexed { i, a -> if (a.at > now) armOne(c, base + i, a) }
+    }
+
+    // ---------------------------------------------------------------- notifications
+
+    private fun flagsTap() = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+    private fun showPi(c: Context, kind: String): PendingIntent {
+        val i = Intent(c, OverlayService::class.java).setAction("SHOW").putExtra("kind", kind)
+        return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(c, 9200 + kind.hashCode() % 50, i, flagsTap())
+        else PendingIntent.getService(c, 9200 + kind.hashCode() % 50, i, flagsTap())
+    }
+
+    private fun linkPi(c: Context, code: Int, url: String): PendingIntent =
+        PendingIntent.getActivity(c, code, Intent(Intent.ACTION_VIEW, Uri.parse(url)), flagsTap())
+
+    private fun notify(c: Context, id: Int, title: String, body: String, tap: PendingIntent?) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val nm = c.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CH, "Nemo reminders", NotificationManager.IMPORTANCE_HIGH))
+        }
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, CH) else Notification.Builder(c).setPriority(Notification.PRIORITY_HIGH)
+        b.setContentTitle(title)
+            .setContentText(body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty())
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setAutoCancel(true)
+        if (tap != null) b.setContentIntent(tap)
+        nm.notify(id, b.build())
+    }
+
+    fun fireReminder(c: Context, i: Intent) {
+        val id = i.getIntExtra("id", 0)
+        val link = i.getStringExtra("link").orEmpty()
+        notify(c, 5000 + id, i.getStringExtra("title").orEmpty(), i.getStringExtra("body").orEmpty(),
+            if (link.isNotBlank()) linkPi(c, id, link) else null)
+    }
+
+    fun fireSync(c: Context) {
+        scheduleSync(c)               // tomorrow's alarm first, so a failure today never stops the chain
+        startWork(c, "all")
+    }
+
+    /** mode: all (daily job), brief (brief now), tir (Tiruppavai now), sync (refresh class + festival alarms). */
+    fun startWork(c: Context, mode: String) {
+        val i = Intent(c, BriefService::class.java).putExtra("mode", mode)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+        } catch (e: Exception) {
+            // Android refused to start it in the background: let one tap start it instead.
+            val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(c, 9100, i, flagsTap())
+            else PendingIntent.getService(c, 9100, i, flagsTap())
+            notify(c, 4000, "☀️ Tap to get your Nemo brief", "Android paused Nemo in the background. Tap here to prepare it now.", pi)
+        }
+    }
+
+    // ---------------------------------------------------------------- the daily job (background thread)
+
+    private const val BRIEF_PROMPT = "Prepare my MORNING BRIEF for today from the data you were given (it has three sections). " +
+        "Reply in short plain lines: no table, no markdown symbols such as # or **, at most 11 lines, in this order. " +
+        "Line 1: a warm greeting with the weekday and date. " +
+        "Then the line 'Classes today:' followed by each class that is dated today on its own line as time - subject - topic (if there is none, say there are no classes today; if the section says NOT AVAILABLE, say Vedantu could not be read and why). " +
+        "Then the line 'Panchang:' with today's tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) times for Chennai. " +
+        "Then the line 'CBSE / NTA:' with up to 3 new items, one line each, or 'No new notices'. Never invent anything that is not in the data."
+
+    fun runWork(c: Context, mode: String) {
+        val p = Cfg.p(c)
+        val today = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())
+        val doBrief = mode == "brief" || (mode == "all" && on(c, "brief") && p.getString("brief_last", "") != today)
+        val doTir = mode == "tir" || (mode == "all" && on(c, "tiruppavai") && p.getString("tir_last", "") != today)
+        val doCls = (mode == "all" || mode == "brief" || mode == "sync") && on(c, "classrem")
+        val doFest = (mode == "all" || mode == "sync") && on(c, "festrem")
+
+        var schedule = ""
+        var note = ""
+        if (doBrief || doCls) {
+            val r = loadSchedule(c)
+            when {
+                r == null -> note = "the Vedantu page could not be loaded"
+                r.needsLogin -> note = "Vedantu needs you to log in (say: login to vedantu)"
+                else -> schedule = r.text
+            }
+        }
+        if (doBrief) try { postBrief(c, schedule, note) } catch (_: Exception) {}
+        if (doTir) try { postTiruppavai(c, mode == "tir") } catch (_: Exception) {}
+        if (doCls && schedule.isNotBlank()) try { syncClasses(c, schedule) } catch (_: Exception) {}
+        if (doFest) try { syncFestivals(c, mode == "sync") } catch (_: Exception) {}
+    }
+
+    private fun loadSchedule(c: Context): ClassSchedule.Result? {
+        val latch = CountDownLatch(1)
+        val box = arrayOfNulls<ClassSchedule.Result>(1)
+        Handler(Looper.getMainLooper()).post {
+            ClassSchedule.loadSchedule(c) { r -> box[0] = r; latch.countDown() }
+        }
+        latch.await(80, TimeUnit.SECONDS)
+        return box[0]
+    }
+
+    /** Flat plain text of an answer (markdown symbols removed, table rows turned into lines). */
+    private fun plain(o: JSONObject): String {
+        var s = o.optString("say").substringBefore(Brain.SRC)
+        val rows = o.optJSONObject("table")?.optJSONArray("rows")
+        if (rows != null) for (r in 0 until rows.length()) {
+            val a = rows.optJSONArray(r) ?: continue
+            s += "\n" + (0 until a.length()).joinToString(" · ") { a.optString(it) }
+        }
+        return s.replace("**", "").replace(Regex("(?m)^#+\\s*"), "").trim()
+    }
+
+    private fun storeForTap(c: Context, kind: String, title: String, body: String) {
+        val ans = JSONObject().put("say", body).put("doc", body)
+        Cfg.p(c).edit().putString("notif_$kind", JSONObject().put("title", title).put("answer", ans).toString()).apply()
+    }
+
+    // ---- notices: only what is new since the last brief
+
+    private fun onlyNew(c: Context, data: String): Pair<String, List<String>> {
+        val seen = (Cfg.p(c).getString("seen_notices", "") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+        val out = StringBuilder()
+        val keys = ArrayList<String>()
+        var header = ""
+        for (l in data.lines()) {
+            if (l.startsWith("==")) { header = l; continue }
+            if (!l.startsWith("- ")) continue
+            val k = Integer.toHexString(l.lowercase().replace(Regex("^- \\[[^\\]]*\\]\\s*"), "").trim().hashCode())
+            keys.add(k)
+            if (k !in seen) {
+                if (header.isNotEmpty()) { out.append(header).append('\n'); header = "" }
+                out.append(l).append('\n')
+            }
+        }
+        return out.toString().trim() to keys
+    }
+
+    private fun markSeen(c: Context, keys: List<String>) {
+        val old = (Cfg.p(c).getString("seen_notices", "") ?: "").split(",").filter { it.isNotBlank() }
+        Cfg.p(c).edit().putString("seen_notices", (keys + old).distinct().take(400).joinToString(",")).apply()
+    }
+
+    // ---- 1. morning brief
+
+    private fun postBrief(c: Context, schedule: String, note: String) {
+        val pan = Brain.ask(c, "Today's tithi, nakshatra, any festival or Ekadashi or vrat today, and the Rahu Kalam and Yamagandam (Yamakandam) timings for Chennai, Tamil Nadu", record = false)
+        val panText = if (pan.optBoolean("err", false)) "NOT AVAILABLE" else plain(pan)
+        val news = try { Notices.fetch("latest CBSE NTA notices") } catch (e: Exception) { "" }
+        val (fresh, keys) = onlyNew(c, news)
+
+        val data = StringBuilder()
+        data.append("== TODAY'S CLASSES (Vedantu schedule page text) ==\n")
+        data.append(if (schedule.isNotBlank()) schedule.take(5500) else "NOT AVAILABLE: $note").append("\n\n")
+        data.append("== PANCHANG for today in Chennai (searched just now) ==\n").append(panText.take(1500)).append("\n\n")
+        data.append("== NEW CBSE / NTA ITEMS since the last brief ==\n").append(if (fresh.isNotBlank()) fresh.take(2500) else "none").append("\n")
+
+        Brain.classData = data.toString()
+        val o = try { Brain.ask(c, BRIEF_PROMPT, record = false) } finally { Brain.classData = "" }
+
+        val title = "☀️ Good morning · " + SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(Date())
+        if (o.optBoolean("err", false)) {
+            notify(c, 4001, "Nemo could not prepare your brief", plain(o).take(200), null)
+            return
+        }
+        val body = plain(o)
+        storeForTap(c, "brief", title, body)
+        notify(c, 4001, title, body, showPi(c, "brief"))
+        if (news.isNotBlank()) markSeen(c, keys)
+        Cfg.p(c).edit().putString("brief_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
+    }
+
+    // ---- 2. Tiruppavai (Margazhi)
+
+    private fun margazhiStart(c: Context, year: Int): Long? {
+        val p = Cfg.p(c)
+        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+        p.getString("marg_$year", null)?.let { s -> try { return f.parse(s)!!.time } catch (_: Exception) {} }
+        val o = Brain.ask(c, "On which date in December $year does the Tamil month Margazhi begin (the first day of Margazhi, Dhanu Sankranti) as per the Tamil Nadu panchang? Reply with the date in yyyy-MM-dd format.", record = false)
+        val failed = o.optBoolean("err", false)
+        val m = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(o.optString("say"))
+        val ok = !failed && m != null && m.groupValues[1].toInt() == year && m.groupValues[2] == "12" && m.groupValues[3].toInt() in 14..18
+        val s = if (ok) m!!.value else "$year-12-16"
+        if (ok) p.edit().putString("marg_$year", s).apply()
+        return try { f.parse(s)!!.time } catch (e: Exception) { null }
+    }
+
+    /** 1..30 while Margazhi is running, else 0. */
+    private fun tiruppavaiDay(c: Context): Int {
+        val cal = Calendar.getInstance()
+        val y = cal.get(Calendar.YEAR)
+        val year = when (cal.get(Calendar.MONTH)) {
+            Calendar.DECEMBER -> y
+            Calendar.JANUARY -> y - 1
+            else -> return 0
+        }
+        val start = margazhiStart(c, year) ?: return 0
+        val d = TimeUnit.MILLISECONDS.toDays(midnight(System.currentTimeMillis()) - midnight(start)).toInt() + 1
+        return if (d in 1..30) d else 0
+    }
+
+    private fun postTiruppavai(c: Context, manual: Boolean) {
+        val d = tiruppavaiDay(c)
+        if (d == 0) {
+            if (manual) notify(c, 4002, "🪔 Tiruppavai", "Margazhi is not running right now. I will send a pasuram every morning from the first day of Margazhi (mid December).", null)
+            return
+        }
+        val o = Brain.ask(c, "Tiruppavai pasuram $d by Andal: give the Tamil text, the transliteration, a simple meaning in 3 short lines and the central idea in one line", record = false)
+        if (o.optBoolean("err", false)) return
+        val title = "🪔 Tiruppavai · Day $d of 30"
+        val body = plain(o)
+        storeForTap(c, "tir", title, body)
+        notify(c, 4002, title, body, showPi(c, "tir"))
+        Cfg.p(c).edit().putString("tir_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
+    }
+
+    // ---- 3. class reminders (15 minutes before)
+
+    private fun syncClasses(c: Context, schedule: String) {
+        val sys = "You read a student's class schedule text and list the classes that START within the next 48 hours. " +
+            "Reply ONLY with JSON: {\"classes\":[{\"title\":\"Subject - topic\",\"start\":\"yyyy-MM-ddTHH:mm\"}]}. " +
+            "Use 24-hour India time. Use the current date and time given to resolve words like today and tomorrow, and dates that have no year. " +
+            "Skip classes without a clear start time. If there are none, reply {\"classes\":[]}."
+        val out = Brain.llm(c, sys, "Now: " + Brain.nowText() + "\n\nSCHEDULE TEXT:\n" + schedule.take(6000), 1200) ?: return
+        val arr = try { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)).getJSONArray("classes") } catch (e: Exception) { return }
+        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.ENGLISH)
+        val tf = SimpleDateFormat("h:mm a", Locale.ENGLISH)
+        val now = System.currentTimeMillis()
+        val list = ArrayList<Alarm>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val start = try { f.parse(o.optString("start"))!!.time } catch (e: Exception) { continue }
+            if (start <= now || start > now + 49 * 3_600_000L) continue
+            val at = maxOf(start - 15 * 60_000L, now + 5_000L)
+            val lead = ((start - at) / 60_000L).toInt().coerceAtLeast(1)
+            list.add(Alarm(at, "⏰ Class in $lead min", o.optString("title").ifBlank { "Vedantu class" } + "\n" + tf.format(Date(start)), ClassSchedule.URL))
+        }
+        setAlarms(c, "cls_alarms", RC_CLASS, list)
+    }
+
+    // ---- 4. festival and Ekadashi reminders (evening before, correct observed day)
+
+    private fun syncFestivals(c: Context, force: Boolean) {
+        val p = Cfg.p(c)
+        val now = System.currentTimeMillis()
+        if (!force && p.getLong("fest_until", 0L) - now > 7 * DAY && loadAlarms(c, "fest_alarms").isNotEmpty()) return
+        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+        val q = "List the major Hindu festivals and every Ekadashi, Amavasya and Pournami from " + f.format(Date(now)) + " to " + f.format(Date(now + 30 * DAY)) +
+            " for Chennai, Tamil Nadu (Tamil / Sri Vaishnava panchang). Give ONE table with the columns: Date (yyyy-MM-dd, the day it is actually observed) | Festival or vrat | Tithi | Observed-day note. " +
+            "When a tithi spans two days, put the observed day in Date and explain why in the note (for Ekadashi give the Vaishnava day and mention the Smarta day if it differs); otherwise write - in the note."
+        val o = Brain.ask(c, q, record = false)
+        if (o.optBoolean("err", false)) return
+        val rows = o.optJSONObject("table")?.optJSONArray("rows") ?: return
+        val shown = SimpleDateFormat("EEE d MMM", Locale.ENGLISH)
+        val list = ArrayList<Alarm>()
+        val today0 = midnight(now)
+        for (r in 0 until rows.length()) {
+            val a = rows.optJSONArray(r) ?: continue
+            val m = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(a.optString(0)) ?: continue
+            val day = try { f.parse(m.value)!!.time } catch (e: Exception) { continue }
+            if (day < today0) continue
+            val name = a.optString(1).replace("**", "").trim()
+            if (name.isBlank() || name == "-") continue
+            val tithi = a.optString(2).replace("**", "").trim().takeIf { it.isNotBlank() && it != "-" }
+            val note = a.optString(3).replace("**", "").trim().takeIf { it.isNotBlank() && it != "-" }
+            val body = shown.format(Date(day)) + listOfNotNull(tithi, note).joinToString("") { "\n$it" }
+            val eve = day - 4 * 3_600_000L                       // 8:00 PM the day before
+            if (eve > now) list.add(Alarm(eve, "🪔 Tomorrow: $name", body, ""))
+            if (!on(c, "brief")) {                                // the morning brief already covers the day itself
+                val morning = day + 6 * 3_600_000L + 30 * 60_000L
+                if (morning > now) list.add(Alarm(morning, "🪔 Today: $name", body, ""))
+            }
+        }
+        if (list.isEmpty()) return
+        setAlarms(c, "fest_alarms", RC_FEST, list)
+        p.edit().putLong("fest_until", now + 30 * DAY).apply()
+    }
+
+    // ---------------------------------------------------------------- voice / typed commands
+
+    private val OFFW = Regex("\\b(off|stop|disable|cancel|no more|turn off)\\b", I)
+    private val ONW = Regex("\\b(on|enable|start|turn on)\\b", I)
+    private val BRIEF = Regex("\\b(?:morning|daily|my) brief\\b|\\bbrief me\\b", I)
+    private val BRIEF_AT = Regex("\\bat\\s+(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm)?\\b", I)
+    private val CLS = Regex("\\bclass(?:es)? (?:reminders?|alerts?|notifications?)\\b|\\bremind me (?:before|of|about) (?:my |every )?class(?:es)?\\b", I)
+    private val TIR = Regex("\\btiruppavai (?:reminders?|notifications?|daily)\\b|\\bdaily tiruppavai\\b", I)
+    private val FEST = Regex("\\b(?:festival|ekadashi)(?: (?:and|&) (?:festival|ekadashi))? (?:reminders?|alerts?|notifications?)\\b", I)
+    private val REFRESH = Regex("\\b(?:refresh|sync|update) (?:my )?(?:reminders?|alarms?)\\b", I)
+
+    /** Returns (text to show, line to speak), or null if [text] is not a reminders command. */
+    fun command(c: Context, text: String): Pair<String, String>? {
+        val t = text.trim().trimEnd('.', '!', '?')
+        if (t.length > 90) return null
+        val off = OFFW.containsMatchIn(t)
+        val on = ONW.containsMatchIn(t)
+
+        if (BRIEF.containsMatchIn(t)) {
+            if (off) {
+                setPref(c, "brief", "off"); applySettings(c)
+                return "# ☀️ Morning brief OFF\n• Say **morning brief on** to turn it back on" to "Morning brief is off."
+            }
+            val m = BRIEF_AT.find(t)
+            if (m != null) {
+                var h = m.groupValues[1].toInt()
+                val min = m.groupValues[2].ifEmpty { "0" }.toInt()
+                val ap = m.groupValues[3].lowercase()
+                if (ap == "pm" && h < 12) h += 12
+                if (ap == "am" && h == 12) h = 0
+                if (h in 0..23 && min in 0..59) {
+                    val v = "%02d:%02d".format(h, min)
+                    setPref(c, "brief", v); applySettings(c)
+                    return "# ☀️ Morning brief at **$v**\n• Classes, tithi, Rahu Kalam and new CBSE / NTA notices, every morning" to "Morning brief set for $v."
+                }
+            }
+            if (on) {
+                setPref(c, "brief", "06:30"); applySettings(c)
+                return "# ☀️ Morning brief ON\n• Every day at **06:30** (change it in settings or say **morning brief at 7 am**)" to "Morning brief is on."
+            }
+            startWork(c, "brief")
+            return "# ☀️ Preparing your brief…\n• I will send it as a notification in about a minute 🔔" to "Preparing your brief."
+        }
+        if (CLS.containsMatchIn(t)) {
+            return if (off) {
+                setPref(c, "classrem", "off"); applySettings(c)
+                "# ⏰ Class reminders OFF" to "Class reminders are off."
+            } else {
+                setPref(c, "classrem", "on"); applySettings(c); startWork(c, "sync")
+                "# ⏰ Class reminders ON\n• 15 minutes before every Vedantu class\n• Log in once with **login to vedantu** if you have not" to "Class reminders are on."
+            }
+        }
+        if (TIR.containsMatchIn(t)) {
+            return if (off) {
+                setPref(c, "tiruppavai", "off"); applySettings(c)
+                "# 🪔 Tiruppavai OFF" to "Tiruppavai reminders are off."
+            } else {
+                setPref(c, "tiruppavai", "on"); applySettings(c)
+                "# 🪔 Tiruppavai ON\n• One pasuram with its meaning every morning of Margazhi" to "Tiruppavai reminders are on."
+            }
+        }
+        if (FEST.containsMatchIn(t)) {
+            return if (off) {
+                setPref(c, "festrem", "off"); applySettings(c)
+                "# 🪔 Festival and Ekadashi reminders OFF" to "Festival reminders are off."
+            } else {
+                setPref(c, "festrem", "on"); applySettings(c); startWork(c, "sync")
+                "# 🪔 Festival and Ekadashi reminders ON\n• Every evening before, with the correct day when a tithi spans two days" to "Festival reminders are on."
+            }
+        }
+        if (REFRESH.containsMatchIn(t)) {
+            startWork(c, "sync")
+            return "# 🔄 Refreshing reminders…\n• Classes and festival dates are being updated" to "Refreshing your reminders."
+        }
+        return null
+    }
+}
+
+/** Fires the alarms. */
+class NemoAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        when (i.action) {
+            "com.nemo.ai.REMIND" -> Reminders.fireReminder(c, i)
+            "com.nemo.ai.SYNC" -> Reminders.fireSync(c)
+        }
+    }
+}
+
+/** Alarms are lost when the phone restarts or the app updates: set them again. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        try { Reminders.rearm(c) } catch (_: Exception) {}
+    }
+}
+
+/** Short-lived foreground service that does the daily job (it needs the network for about a minute). */
+class BriefService : Service() {
+    private val h = Handler(Looper.getMainLooper())
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        try { startFg() } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+        val mode = i?.getStringExtra("mode") ?: "all"
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nemo:brief")
+        wl.setReferenceCounted(false)
+        wl.acquire(6 * 60 * 1000L)
+        Thread {
+            try { Reminders.runWork(applicationContext, mode) } catch (_: Exception) {}
+            finally {
+                try { if (wl.isHeld) wl.release() } catch (_: Exception) {}
+                h.post {
+                    @Suppress("DEPRECATION") stopForeground(true)
+                    stopSelf()
+                }
+            }
+        }.start()
+        return START_NOT_STICKY
+    }
+
+    private fun startFg() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("nemo_work", "Nemo background work", NotificationManager.IMPORTANCE_LOW))
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "nemo_work") else Notification.Builder(this)
+        val n = b.setContentTitle("Nemo is preparing your brief…").setSmallIcon(android.R.drawable.ic_popup_sync).setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(4100, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(4100, n)
     }
 }
