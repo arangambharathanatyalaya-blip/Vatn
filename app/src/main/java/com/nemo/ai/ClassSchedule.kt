@@ -104,6 +104,22 @@ object ClassSchedule {
         h.postDelayed(poll, 3000)
     }
 
+    /** Loads only the schedule page (for the morning brief and class reminders). Call on the main thread. */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun loadSchedule(ctx: Context, done: (Result?) -> Unit) {
+        val h = Handler(Looper.getMainLooper())
+        val wv = WebView(ctx.applicationContext)
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        wv.webViewClient = WebViewClient()
+        loadPage(wv, h, URL, 14) { p ->
+            try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
+            done(if (p == null) null else Result(p.text, p.login))
+        }
+    }
+
     /** Call on the main thread. [done] runs on the main thread: null = could not load, Result.needsLogin = log in first. */
     @SuppressLint("SetJavaScriptEnabled")
     fun load(ctx: Context, question: String, done: (Result?) -> Unit) {
