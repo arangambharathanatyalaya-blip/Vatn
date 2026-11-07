@@ -1117,6 +1117,12 @@ class OverlayService : Service() {
             return
         }
 
+        if (Notices.wants(text)) {
+            if (busy) return
+            askNotices(text)
+            return
+        }
+
         if (handleTimerCommand(text)) return
 
         ClockTalk.answer(text)?.let {
@@ -1170,6 +1176,28 @@ class OverlayService : Service() {
                 }
             }.start()
         }
+    }
+
+    /** "Latest CBSE notice", "NTA news": loads live headlines and official notices first, then answers from them. */
+    private fun askNotices(text: String) {
+        busy = true
+        setState(2)
+        render(text, JSONObject().put("thinking", true))
+        Thread {
+            val data = try { Notices.fetch(text) } catch (e: Exception) { "" }
+            Brain.noticeData = data
+            val o = Brain.ask(this@OverlayService, text)
+            Brain.noticeData = ""
+            if (!o.optBoolean("err", false)) {
+                try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+            }
+            h.post {
+                busy = false
+                setState(0)
+                render(text, o)
+                speak(o.optString("say").substringBefore(Brain.SRC))
+            }
+        }.start()
     }
 
     private fun runAsk(text: String, img: Bitmap?, scr: String?) {
