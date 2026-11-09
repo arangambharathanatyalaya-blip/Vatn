@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit
  * One daily alarm wakes a short foreground job (BriefService); everything else is scheduled from it.
  */
 object Reminders {
-    val KEYS = setOf("brief", "classrem", "tiruppavai", "festrem")
+    val KEYS = setOf("brief", "classrem", "tiruppavai", "festrem", "alvarrem", "alvarday")
 
     private const val CH = "nemo_remind"
     private const val ACT_SYNC = "com.nemo.ai.SYNC"
@@ -47,6 +47,52 @@ object Reminders {
     private const val RC_FEST = 20000
     private const val DAY = 86_400_000L
     private val I = RegexOption.IGNORE_CASE
+
+    /** Each Azhwar's star (nakshatra) comes round every Tamil month. When the Tamil month is also his or her own month it is the Thirunakshatram. */
+    private const val ALVAR_STARS = "Poigai Azhwar - Thiruvonam (Aippasi); Bhoothath Azhwar - Avittam (Aippasi); Pey Azhwar - Sadayam (Aippasi); " +
+        "Thirumazhisai Azhwar - Magam (Thai); Nammazhwar - Visakam (Vaikasi); Madhurakavi Azhwar - Chithirai (Chithirai); Kulasekara Azhwar - Punarpoosam (Masi); " +
+        "Periyazhwar - Swathi (Aani); Andal - Pooram (Aadi); Thondaradippodi Azhwar - Kettai (Margazhi); Thiruppanazhwar - Rohini (Karthigai); Thirumangai Azhwar - Karthigai (Karthigai)"
+    private val ALVAR_RE = Regex("\\b(alvar|alvars|azhwar|azhwars|azhvar|alwar|andal|nammalvar|nammazhwar|periyalvar|periyazhwar|thirumangai|poigai|bhoothath|kulasekara|thirumazhisai|madhurakavi|thondaradippodi|thiruppanalvar|thiruppanazhwar|mangalasasanam|thirunakshatram|tirunakshatram)\\b", I)
+
+    private class Azhwar(val name: String, val who: Regex, val star: Regex, val month: Regex)
+
+    private val AZHWARS = listOf(
+        Azhwar("Poigai Azhwar", Regex("poigai", I), Regex("thiruvonam|tiruvonam|shravan|sravan", I), Regex("aippasi|ippasi|aipasi", I)),
+        Azhwar("Bhoothath Azhwar", Regex("bhoothath|boothath", I), Regex("avittam|avitam|dhanish|shravish|sravish", I), Regex("aippasi|ippasi|aipasi", I)),
+        Azhwar("Pey Azhwar", Regex("\\bpey\\b|peyalvar|peyazhwar|pey ?azhwar", I), Regex("sadayam|satayam|sathayam|shatabhish|satabhish", I), Regex("aippasi|ippasi|aipasi", I)),
+        Azhwar("Thirumazhisai Azhwar", Regex("thirumazhisai", I), Regex("\\bmagam\\b|\\bmagha\\b|\\bmakam\\b", I), Regex("\\bthai\\b", I)),
+        Azhwar("Nammazhwar", Regex("nammalvar|nammazhwar|nammaazhwar|satakopan", I), Regex("visakam|vishakha|visakha|vishaka", I), Regex("vaikasi|vaigasi", I)),
+        Azhwar("Madhurakavi Azhwar", Regex("madhurakavi|madurakavi", I), Regex("chithirai|chitra|chittirai|chithra", I), Regex("chithirai|chittirai|chitrai", I)),
+        Azhwar("Kulasekara Azhwar", Regex("kulasekara|kulasekhara", I), Regex("punarpoosam|punarpusam|punarvasu", I), Regex("\\bmasi\\b|maasi", I)),
+        Azhwar("Periyazhwar", Regex("periyalvar|periyazhwar|periazhwar", I), Regex("swathi|swati|svati", I), Regex("\\baani\\b|\\bani\\b", I)),
+        Azhwar("Andal", Regex("\\bandal\\b|aandal", I), Regex("\\bpooram\\b|purva ?phalguni|\\bpuram\\b", I), Regex("\\baadi\\b|\\badi\\b", I)),
+        Azhwar("Thondaradippodi Azhwar", Regex("thondaradippodi|tondaradippodi", I), Regex("kettai|kaettai|jyeshth|jyesht", I), Regex("margazhi|margali", I)),
+        Azhwar("Thiruppanazhwar", Regex("thiruppanalvar|thiruppanazhwar|thiruppan", I), Regex("rohini", I), Regex("karthigai|karthikai|kartigai|kartika|karthika", I)),
+        Azhwar("Thirumangai Azhwar", Regex("thirumangai", I), Regex("karthigai|karthikai|kartigai|karthika|krittika|krithika|kiruthigai", I), Regex("karthigai|karthikai|kartigai|kartika|karthika", I)))
+
+    private fun alvarFor(name: String): String? = AZHWARS.firstOrNull { it.who.containsMatchIn(name) }?.name
+
+    /** "Today is Thirumangai Azhwar's star day" on any day of the Karthigai nakshatra, or "...Mangalasasanam" when the Tamil month is Karthigai too. */
+    private fun azhwarStarLines(nak: String, month: String): String? {
+        val hits = AZHWARS.filter { it.star.containsMatchIn(nak) }.sortedBy { it.star.find(nak)!!.range.first }
+        if (hits.isEmpty()) return null
+        return hits.joinToString("\n") { a ->
+            val shown = a.star.find(nak)!!.value.replaceFirstChar { it.uppercase() }
+            if (month.isNotBlank() && a.month.containsMatchIn(month)) "📿 Today is ${a.name}'s Mangalasasanam ($shown, ${month.trim()})"
+            else "📿 Today is ${a.name}'s star day ($shown nakshatra)"
+        }
+    }
+
+    /** Reads "Nakshatra: X | Tamil month: Y" from the panchang answer (or finds the nakshatra in the text). */
+    private fun parseStar(text: String): Pair<String, String> {
+        val clean = text.replace("**", "")
+        val m = Regex("nakshatra\\s*:\\s*([^|\\n]+?)\\s*\\|\\s*tamil month\\s*:\\s*([^\\n|]+)", I).find(clean)
+        if (m != null) return m.groupValues[1].trim() to m.groupValues[2].trim()
+        val line = clean.lines().firstOrNull { l -> Regex("nakshatra|star", I).containsMatchIn(l) && AZHWARS.any { it.star.containsMatchIn(l) } } ?: ""
+        val mm = Regex("tamil month\\s*:?\\s*([A-Za-z]+)|\\b(chithirai|vaikasi|aani|aadi|aavani|purattasi|aippasi|karthigai|margazhi|thai|masi|panguni)\\b", I).find(clean)
+        val month = if (mm == null) "" else mm.groupValues[1].ifBlank { mm.groupValues[2] }
+        return line to month
+    }
 
     private class Alarm(val at: Long, val title: String, val body: String, val link: String)
 
@@ -85,7 +131,7 @@ object Reminders {
     private fun syncTime(c: Context): Pair<Int, Int>? {
         val m = Regex("^(\\d{1,2}):(\\d{2})$").find(Cfg.get(c, "brief"))
         if (m != null) return m.groupValues[1].toInt() to m.groupValues[2].toInt()
-        if (on(c, "classrem") || on(c, "tiruppavai") || on(c, "festrem")) return 6 to 0
+        if (on(c, "classrem") || on(c, "tiruppavai") || on(c, "festrem") || on(c, "alvarrem") || on(c, "alvarday")) return 6 to 0
         return null
     }
 
@@ -103,7 +149,15 @@ object Reminders {
     fun applySettings(c: Context) {
         scheduleSync(c)
         if (!on(c, "classrem")) clearAlarms(c, "cls_alarms", RC_CLASS)
-        if (!on(c, "festrem")) clearAlarms(c, "fest_alarms", RC_FEST)
+        pruneFest(c)
+    }
+
+    /** Keep only the festival alarms (and Alvar star alarms) whose switch is still on. */
+    private fun pruneFest(c: Context) {
+        val all = loadAlarms(c, "fest_alarms")
+        if (all.isEmpty()) return
+        val keep = all.filter { if (ALVAR_RE.containsMatchIn(it.title)) on(c, "alvarrem") else on(c, "festrem") }
+        if (keep.size != all.size) setAlarms(c, "fest_alarms", RC_FEST, keep)
     }
 
     /** Call on app start, phone restart and app update: alarms do not survive a restart by themselves. */
@@ -138,7 +192,7 @@ object Reminders {
     private fun setAlarms(c: Context, key: String, base: Int, list: List<Alarm>) {
         clearAlarms(c, key, base)
         val now = System.currentTimeMillis()
-        val keep = list.filter { it.at > now }.sortedBy { it.at }.take(30)
+        val keep = list.filter { it.at > now }.sortedBy { it.at }.take(60)
         val arr = JSONArray()
         keep.forEachIndexed { i, a ->
             arr.put(JSONObject().put("at", a.at).put("title", a.title).put("body", a.body).put("link", a.link))
@@ -222,8 +276,9 @@ object Reminders {
         val today = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())
         val doBrief = mode == "brief" || (mode == "all" && on(c, "brief") && p.getString("brief_last", "") != today)
         val doTir = mode == "tir" || (mode == "all" && on(c, "tiruppavai") && p.getString("tir_last", "") != today)
+        val doAlvar = mode == "alvar" || (mode == "all" && on(c, "alvarday") && p.getString("alvar_last", "") != today)
         val doCls = (mode == "all" || mode == "brief" || mode == "sync") && on(c, "classrem")
-        val doFest = (mode == "all" || mode == "sync") && on(c, "festrem")
+        val doFest = (mode == "all" || mode == "sync") && (on(c, "festrem") || on(c, "alvarrem"))
 
         var schedule = ""
         var note = ""
@@ -237,6 +292,7 @@ object Reminders {
         }
         if (doBrief) try { postBrief(c, schedule, note) } catch (_: Exception) {}
         if (doTir) try { postTiruppavai(c, mode == "tir") } catch (_: Exception) {}
+        if (doAlvar) try { postAlvarDay(c) } catch (_: Exception) {}
         if (doCls && schedule.isNotBlank()) try { syncClasses(c, schedule) } catch (_: Exception) {}
         if (doFest) try { syncFestivals(c, mode == "sync") } catch (_: Exception) {}
     }
@@ -295,8 +351,11 @@ object Reminders {
     // ---- 1. morning brief
 
     private fun postBrief(c: Context, schedule: String, note: String) {
-        val pan = Brain.ask(c, "Today's tithi, nakshatra, any festival or Ekadashi or vrat today, and the Rahu Kalam and Yamagandam (Yamakandam) timings for Chennai, Tamil Nadu", record = false)
+        val alvarAsk = if (on(c, "alvarrem")) " End your answer with exactly one line in this format: Nakshatra: <today's nakshatra> | Tamil month: <today's Tamil month>." else ""
+        val pan = Brain.ask(c, "Today's tithi, nakshatra, any festival or Ekadashi or vrat today, and the Rahu Kalam and Yamagandam (Yamakandam) timings for Chennai, Tamil Nadu." + alvarAsk, record = false)
         val panText = if (pan.optBoolean("err", false)) "NOT AVAILABLE" else plain(pan)
+        val (nak, tamilMonth) = parseStar(panText)
+        val alvarLine = if (on(c, "alvarrem")) azhwarStarLines(nak, tamilMonth) else null
         val news = try { Notices.fetch("latest CBSE NTA notices") } catch (e: Exception) { "" }
         val (fresh, keys) = onlyNew(c, news)
 
@@ -314,7 +373,11 @@ object Reminders {
             notify(c, 4001, "Nemo could not prepare your brief", plain(o).take(200), null)
             return
         }
-        val body = plain(o)
+        var body = plain(o)
+        if (alvarLine != null) {                                   // the Azhwar line goes right under the greeting
+            val ls = body.lines()
+            body = ls.first() + "\n" + alvarLine + (if (ls.size > 1) "\n" + ls.drop(1).joinToString("\n") else "")
+        }
         storeForTap(c, "brief", title, body)
         notify(c, 4001, title, body, showPi(c, "brief"))
         if (news.isNotBlank()) markSeen(c, keys)
@@ -365,6 +428,31 @@ object Reminders {
         Cfg.p(c).edit().putString("tir_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
     }
 
+    // ---- Alvar of the day (every day, not only on a star day)
+
+    private fun postAlvarDay(c: Context) {
+        val p = Cfg.p(c)
+        val iso = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
+        val raw = try { JSONObject(p.getString("alvar_days", "{}") ?: "{}").optString(iso) } catch (e: Exception) { "" }
+        val parts = raw.split("|")
+        val starAlvar = parts.getOrNull(0)?.takeIf { it.isNotBlank() }      // today is this Azhwar's star day
+        val annual = parts.getOrNull(1) == "annual"
+        val name = starAlvar ?: AZHWARS[Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % 12].name
+        val q = "Tell me about " + name + " of the Divya Prabandham in 5 short lines: birthplace and Tamil month-star, the works composed, " +
+            "one well-known pasuram (its Tamil opening words and a simple meaning) and one lesson for a student. If you are not certain of a verse, give only its name and meaning."
+        val o = Brain.ask(c, q, record = false)
+        if (o.optBoolean("err", false)) return
+        val title = when {
+            starAlvar != null && annual -> "📿 Today is $name's Mangalasasanam"
+            starAlvar != null -> "📿 Today is $name's star day"
+            else -> "📿 Alvar of the day · $name"
+        }
+        val body = plain(o)
+        storeForTap(c, "alvar", title, body)
+        notify(c, 4003, title, body, showPi(c, "alvar"))
+        p.edit().putString("alvar_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
+    }
+
     // ---- 3. class reminders (15 minutes before)
 
     private fun syncClasses(c: Context, schedule: String) {
@@ -397,13 +485,16 @@ object Reminders {
         if (!force && p.getLong("fest_until", 0L) - now > 7 * DAY && loadAlarms(c, "fest_alarms").isNotEmpty()) return
         val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
         val q = "List the major Hindu festivals and every Ekadashi, Amavasya and Pournami from " + f.format(Date(now)) + " to " + f.format(Date(now + 30 * DAY)) +
-            " for Chennai, Tamil Nadu (Tamil / Sri Vaishnava panchang). Give ONE table with the columns: Date (yyyy-MM-dd, the day it is actually observed) | Festival or vrat | Tithi | Observed-day note. " +
+            " for Chennai, Tamil Nadu (Tamil / Sri Vaishnava panchang)." +
+            (if (on(c, "alvarrem")) " Also, for each of the 12 Azhwars, list every day in this period when the Azhwar's own star (nakshatra) is running, which comes round every month: " + ALVAR_STARS + ". Write each as 'Azhwar name star day' in the Festival column and the nakshatra in the Tithi column. On the day when the Tamil month in brackets also matches, write 'Azhwar name Mangalasasanam' instead." else "") +
+            " Give ONE table with the columns: Date (yyyy-MM-dd, the day it is actually observed) | Festival or vrat | Tithi | Observed-day note. " +
             "When a tithi spans two days, put the observed day in Date and explain why in the note (for Ekadashi give the Vaishnava day and mention the Smarta day if it differs); otherwise write - in the note."
         val o = Brain.ask(c, q, record = false)
         if (o.optBoolean("err", false)) return
         val rows = o.optJSONObject("table")?.optJSONArray("rows") ?: return
         val shown = SimpleDateFormat("EEE d MMM", Locale.ENGLISH)
         val list = ArrayList<Alarm>()
+        val alvarDays = JSONObject()
         val today0 = midnight(now)
         for (r in 0 until rows.length()) {
             val a = rows.optJSONArray(r) ?: continue
@@ -412,16 +503,24 @@ object Reminders {
             if (day < today0) continue
             val name = a.optString(1).replace("**", "").trim()
             if (name.isBlank() || name == "-") continue
+            val isAlvar = ALVAR_RE.containsMatchIn(name)
+            if (isAlvar && !on(c, "alvarrem")) continue
+            val alvar = if (isAlvar) alvarFor(name) else null
+            val annual = alvar != null && Regex("mangalasasanam|thirunakshatram|tirunakshatram", I).containsMatchIn(name)
+            val label = if (alvar != null) (if (annual) "$alvar's Mangalasasanam" else "$alvar's star day") else name
+            if (alvar != null) alvarDays.put(f.format(Date(day)), alvar + (if (annual) "|annual" else "|star"))
+            if (!isAlvar && !on(c, "festrem")) continue
             val tithi = a.optString(2).replace("**", "").trim().takeIf { it.isNotBlank() && it != "-" }
             val note = a.optString(3).replace("**", "").trim().takeIf { it.isNotBlank() && it != "-" }
             val body = shown.format(Date(day)) + listOfNotNull(tithi, note).joinToString("") { "\n$it" }
             val eve = day - 4 * 3_600_000L                       // 8:00 PM the day before
-            if (eve > now) list.add(Alarm(eve, "🪔 Tomorrow: $name", body, ""))
+            if (eve > now) list.add(Alarm(eve, "🪔 Tomorrow: $label", body, ""))
             if (!on(c, "brief")) {                                // the morning brief already covers the day itself
                 val morning = day + 6 * 3_600_000L + 30 * 60_000L
-                if (morning > now) list.add(Alarm(morning, "🪔 Today: $name", body, ""))
+                if (morning > now) list.add(Alarm(morning, "🪔 Today: $label", body, ""))
             }
         }
+        if (alvarDays.length() > 0) p.edit().putString("alvar_days", alvarDays.toString()).apply()
         if (list.isEmpty()) return
         setAlarms(c, "fest_alarms", RC_FEST, list)
         p.edit().putLong("fest_until", now + 30 * DAY).apply()
@@ -579,6 +678,8 @@ object Reminders {
     private val CLS = Regex("\\bclass(?:es)? (?:reminders?|alerts?|notifications?)\\b|\\bremind me (?:before|of|about) (?:my |every )?class(?:es)?\\b", I)
     private val TIR = Regex("\\btiruppavai (?:reminders?|notifications?|daily)\\b|\\bdaily tiruppavai\\b", I)
     private val FEST = Regex("\\b(?:festival|ekadashi)(?: (?:and|&) (?:festival|ekadashi))? (?:reminders?|alerts?|notifications?)\\b", I)
+    private val ALVDAY = Regex("\\b(?:alvar|azhwar|alwar) of the day\\b|\\bdaily (?:alvar|azhwar)\\b", I)
+    private val ALV = Regex("\\b(?:alvar|alvars|azhwar|azhwars|azhvar|alwar)s? (?:star|stars|thirunakshatram|reminders?|alerts?|notifications?)\\b", I)
     private val REFRESH = Regex("\\b(?:refresh|sync|update) (?:my )?(?:reminders?|alarms?)\\b", I)
 
     /** Returns (text to show, line to speak), or null if [text] is not a reminders command. */
@@ -639,6 +740,27 @@ object Reminders {
             } else {
                 setPref(c, "festrem", "on"); applySettings(c); startWork(c, "sync")
                 "# 🪔 Festival and Ekadashi reminders ON\n• Every evening before, with the correct day when a tithi spans two days" to "Festival reminders are on."
+            }
+        }
+        if (ALVDAY.containsMatchIn(t)) {
+            return if (off) {
+                setPref(c, "alvarday", "off"); applySettings(c)
+                "# 📿 Alvar of the day OFF" to "Alvar of the day is off."
+            } else if (on) {
+                setPref(c, "alvarday", "on"); applySettings(c)
+                "# 📿 Alvar of the day ON\n• Every morning: one Alvar, their works, a pasuram and a lesson" to "Alvar of the day is on."
+            } else {
+                startWork(c, "alvar")
+                "# 📿 Preparing today's Alvar…\n• It will arrive as a notification in about a minute" to "Preparing today's Alvar."
+            }
+        }
+        if (ALV.containsMatchIn(t) && (off || on)) {
+            return if (off) {
+                setPref(c, "alvarrem", "off"); applySettings(c)
+                "# 🪔 Alvar star-day reminders OFF" to "Alvar star reminders are off."
+            } else {
+                setPref(c, "alvarrem", "on"); applySettings(c); startWork(c, "sync")
+                "# 🪔 Alvar star-day reminders ON\n• I will tell you the evening before an Alvar's thirunakshatram, and in your morning brief on the day" to "Alvar star reminders are on."
             }
         }
         if (REFRESH.containsMatchIn(t)) {
