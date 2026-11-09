@@ -17,7 +17,7 @@ object Cfg {
     val defaults = mapOf("subject" to "all", "level" to "JEE and CBSE", "len" to "clear and complete, about 100-150 words (more for multi-step problems)",
         "lang" to "en-IN", "size" to "1", "sound" to "on", "voice" to "wake", "speed" to "smart", "pattern" to "hex",
         "format" to "pdf", "mode" to "chill", "persona" to "jovial", "emoji" to "lots", "vspeed" to "1", "nick" to "vats",
-        "brief" to "06:30", "classrem" to "on", "tiruppavai" to "on", "festrem" to "on")
+        "brief" to "06:30", "classrem" to "on", "tiruppavai" to "on", "festrem" to "on", "alvarrem" to "on", "alvarday" to "on")
     val rows: List<Triple<String, String, List<Pair<String, String>>>> = listOf(
         Triple("Mode", "mode", listOf("Chill 😎" to "chill", "Study 📚" to "study")),
         Triple("Personality", "persona", listOf("Jovial 😄" to "jovial", "Witty 😏" to "witty", "Hype 🔥" to "hype", "Calm 🧘" to "calm")),
@@ -36,7 +36,9 @@ object Cfg {
         Triple("Morning brief", "brief", listOf("Off" to "off", "6:00 AM" to "06:00", "6:30 AM" to "06:30", "7:00 AM" to "07:00")),
         Triple("Class reminders", "classrem", listOf("On" to "on", "Off" to "off")),
         Triple("Tiruppavai (Margazhi)", "tiruppavai", listOf("On" to "on", "Off" to "off")),
-        Triple("Festival and Ekadashi", "festrem", listOf("On" to "on", "Off" to "off"))
+        Triple("Festival and Ekadashi", "festrem", listOf("On" to "on", "Off" to "off")),
+        Triple("Alvar star days", "alvarrem", listOf("On" to "on", "Off" to "off")),
+        Triple("Alvar of the day", "alvarday", listOf("On" to "on", "Off" to "off"))
     )
     fun get(c: Context, k: String): String = p(c).getString(k, defaults[k]) ?: defaults[k]!!
     fun color(c: Context): Int = p(c).getInt("color", 0xFF4F7CFF.toInt())
@@ -237,7 +239,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     // ---------- Divya Prabandham ----------
     private val DIVYA = Regex("\\b(divya ?prabandh?a?m|divya ?prabandam|divyaprabandham|prabandham|prabandam|nalayira|naalayira|aayira ?prabandham|dravida veda|tamil veda|alvars?|azhvars?|alwars?|azhwars?|aazhwars?|pasuram|pasurams|paasuram|paasurams|thiruppavai|tiruppavai|thirupavai|thiruvaimozhi|tiruvaimozhi|tiruvaymoli|thiruvaymozhi|nachiyar thirumozhi|nachiyar tirumozhi|perumal thirumozhi|periya thirumozhi|periya tirumoli|periyazhwar|periyalvar|nammazhwar|nammalvar|andal|aandal|thirumangai|thirumazhisai|poigai|bhoothath|boothath|peyalvar|pey alvar|pey azhwar|kulasekara|kulasekhara|thondaradippodi|thiruppanalvar|madhurakavi|nathamuni|divya desams?|divya desham|divyadesam|108 divya|108 tirupati|margazhi pasuram|amalanadhipiran|kanninun|thiruppallandu|tiruppallandu)\\b")
     private val VERSEQ = Regex("\\b(pasuram|pasurams|paasuram|paasurams|verse|verses|lyrics|recite|word by word|meaning of|translate|translation|tamil text|in tamil|line|lines|today's|todays)\\b")
-    private val DIVYA_WHEN = Regex("\\b(when|what date|which date|today|tomorrow|tonight|this year|this month|this week|upcoming|2026|2027|2028|thirunakshatram|tirunakshatram|jayanti|jayanthi|utsavam|festival)\\b")
+    private val DIVYA_WHEN = Regex("\\b(when|what date|which date|today|tomorrow|tonight|this year|this month|this week|upcoming|2026|2027|2028|thirunakshatr(?:am|a)|tirunakshatr(?:am|a)|star day|todays star|jayanti|jayanthi|utsavam|festival)\\b")
 
     private val DESAM = Regex("\\b(divya ?desh?a?ms?|divyadesh?a?ms?|108 (?:divya|tirupati|temples)|divya kshetra|srirangam|thiruvallikeni|oppiliappan|thirukkurungudi|alwarthirunagari|srivilliputhur|thirunangur|ahobilam|naimisharanya|muktinath|thirupathisaram|thiruvattar|aranmula|badrinath|thirumala|tirumala|kanchi varadaraja|thirumaliruncholai|thirukkoshtiyur|thirukkoilur|thirukkovilur)\\b")
     private val DESAM_LOC = Regex("\\b(where|location|located|address|route|how to reach|reach|near|nearest|district|state|timings|opening|map|distance|list|all|full|region|nadu|which temple|how many)\\b")
@@ -265,7 +267,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
         "DIVYA DESAM RULES: the list above is from memory and may be incomplete; for the full list of 108, any temple not listed, and a temple's exact address, district, map location, timings or how to reach it, search a reliable Divya Desam list and never guess. When listing, use a table (No. | Divya Desam | Perumal | Town, District, State) grouped by region with at most 15 rows per reply, and offer the next region. For temples near a place (for example near Chennai) pick from the region lists and say distances are approximate. Mention the Alvar who sang the temple when you are sure. Do not state GPS coordinates; tell the student to search the temple name and town in Google Maps. " +
         "Recitation traditions: Adhyayana Utsavam (Pagal Pathu and Ira Pathu) at Srirangam in Margazhi ending near Vaikunta Ekadashi, Araiyar Sevai, and commentaries by Ramanuja's tradition, Manavala Mamunigal and Vedanta Desika. " +
         "RULES: quote a verse (Tamil script plus transliteration) only when you have its exact text from a search result or are certain of every word; these ancient texts are free to quote, but never invent, blend or guess lines or verse numbers. Otherwise give the prabandham name, the verse number, the opening words you are sure of and the meaning, and point to a Divya Prabandham text site such as dravidaveda.org. " +
-        "Refer to verses as prabandham name + number + Alvar (for example Tiruppavai 5, Andal). Give a simple word-by-word meaning and the central idea (bhava), and add the related story or Divya Desam when it helps. For 'today's Tiruppavai pasuram' find which day of Margazhi it is from a panchang (Tiruppavai 1 is for the first day). For Alvar tirunakshatram dates use the live panchang and the Tamil month-star above. " +
+        "Refer to verses as prabandham name + number + Alvar (for example Tiruppavai 5, Andal). Give a simple word-by-word meaning and the central idea (bhava), and add the related story or Divya Desam when it helps. For 'today's Tiruppavai pasuram' find which day of Margazhi it is from a panchang (Tiruppavai 1 is for the first day). Each Azhwar's star (nakshatra) comes round once every month: Poigai Thiruvonam, Bhoothath Avittam, Pey Sadayam, Thirumazhisai Magam, Nammazhwar Visakam, Madhurakavi Chithirai, Kulasekara Punarpoosam, Periyazhwar Swathi, Andal Pooram, Thondaradippodi Kettai, Thiruppanazhwar Rohini, Thirumangai Karthigai. When asked which Azhwar's star is on a day (or today), find that day's nakshatra and Tamil month from a live panchang and name the Azhwar of that nakshatra, in every Tamil month, saying for example 'Today is Thirumangai Azhwar's star day'. If the Tamil month is also the Azhwar's own birth month (Aippasi for Poigai, Bhoothath and Pey; Thai for Thirumazhisai; Vaikasi for Nammazhwar; Chithirai for Madhurakavi; Masi for Kulasekara; Aani for Periyazhwar; Aadi for Andal; Margazhi for Thondaradippodi; Karthigai for Thiruppanazhwar and Thirumangai) say 'Today is that Azhwar's Mangalasasanam'. If the nakshatra changes during the day, say so and tell the student to confirm with the temple. " +
         "Use a table for lists of 3 or more items (Alvars, divisions, Divya Desams by region). Stay respectful and neutral on Thenkalai / Vadakalai differences. "
 
     // ---------- Hindu calendar (Panchang) ----------
