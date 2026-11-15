@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.Manifest
@@ -15,7 +16,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        try { Reminders.rearm(applicationContext) } catch (_: Exception) {}
+        try {
+            Reminders.rearm(applicationContext)
+            // Fetch today's and upcoming classes immediately, not at tomorrow's sync.
+            Reminders.refreshClassesNow(applicationContext)
+        } catch (_: Exception) {}
 
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
@@ -118,6 +123,24 @@ class MainActivity : Activity() {
             }
         })
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            root.addView(btn("Allow precise class reminders") {
+                try {
+                    val alarmManager = getSystemService(android.app.AlarmManager::class.java)
+                    if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
+                        startActivity(Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:$packageName")
+                        ))
+                    } else {
+                        toast("Precise reminders are already allowed")
+                    }
+                } catch (_: Exception) {
+                    toast("Open Settings > Apps > Special app access > Alarms & reminders > Nemo")
+                }
+            })
+        }
+
         root.addView(btn("3. Start Nemo 🚀") {
             prefs.edit()
                 .putString("apiKey", key.text.toString().trim())
@@ -197,3 +220,6 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
+
+
+
