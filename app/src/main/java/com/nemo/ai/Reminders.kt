@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.Manifest
@@ -165,6 +166,11 @@ object Reminders {
         applySettings(c)
         rearmStored(c, "cls_alarms", RC_CLASS)
         rearmStored(c, "fest_alarms", RC_FEST)
+    }
+
+    /** Refresh the Vedantu timetable now, without waiting for the next daily sync. */
+    fun refreshClassesNow(c: Context) {
+        if (on(c, "classrem")) startWork(c.applicationContext, "sync")
     }
 
     // ---------------------------------------------------------------- stored reminder alarms
@@ -470,9 +476,14 @@ object Reminders {
             val o = arr.optJSONObject(i) ?: continue
             val start = try { f.parse(o.optString("start"))!!.time } catch (e: Exception) { continue }
             if (start <= now || start > now + 49 * 3_600_000L) continue
-            val at = maxOf(start - 15 * 60_000L, now + 5_000L)
-            val lead = ((start - at) / 60_000L).toInt().coerceAtLeast(1)
-            list.add(Alarm(at, "⏰ Class in $lead min", o.optString("title").ifBlank { "Vedantu class" } + "\n" + tf.format(Date(start)), ClassSchedule.URL))
+
+            // Normally this is exactly 15 minutes before the class. If Nemo is
+            // first opened after that point, send a prompt "starting soon" reminder.
+            val planned = start - 15 * 60_000L
+            val at = if (planned > now) planned else now + 5_000L
+            val title = if (planned > now) "⏰ Class in 15 min" else "⏰ Class starting soon"
+            list.add(Alarm(at, title, o.optString("title").ifBlank { "Vedantu class" } +
+                "\nStarts at " + tf.format(Date(start)), ClassSchedule.URL))
         }
         setAlarms(c, "cls_alarms", RC_CLASS, list)
     }
@@ -824,3 +835,6 @@ class BriefService : Service() {
         else startForeground(4100, n)
     }
 }
+
+
+
