@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.Manifest
@@ -45,7 +46,6 @@ class OverlayService : Service() {
     private var bubbleW = 0
     private var lastH = 0
     private var fullBubble = false
-    private var ballHiddenForAbsorb = false
     private var web: WebView? = null
     private var webReady = false
     private var shown = false
@@ -73,7 +73,12 @@ class OverlayService : Service() {
     private val prefL =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             applyPrefs()
-            if (key != null && key in Reminders.KEYS) Reminders.applySettings(this)
+            if (key != null && key in Reminders.KEYS) {
+                Reminders.applySettings(this)
+                if (key == "classrem" && Cfg.get(this, "classrem") != "off") {
+                    Reminders.refreshClassesNow(applicationContext)
+                }
+            }
         }
 
     private var downX = 0f
@@ -789,9 +794,13 @@ class OverlayService : Service() {
     }
 
     private fun hideBubble() {
-        // If the user closes the chat while ABSORB is active, restore the
-        // normal bubble size and floating Nemo ball first.
-        if (fullBubble) setFull(false)
+        if (fullBubble) {
+            fullBubble = false
+            bubbleLp?.let {
+                it.width = bubbleW
+                it.height = lastH
+            }
+        }
 
         bubbleLp?.let { lp ->
             lp.flags =
@@ -820,38 +829,17 @@ class OverlayService : Service() {
 
     private fun setFull(on: Boolean) {
         val lp = bubbleLp ?: return
-        if (fullBubble == on) return
         fullBubble = on
 
         if (on) {
-            // Hide the floating Nemo ball while the selected content is
-            // expanded. Its original LayoutParams are kept unchanged.
-            if (::ball.isInitialized && ball.isAttachedToWindow) {
-                try {
-                    wm.removeView(ball)
-                    ballHiddenForAbsorb = true
-                } catch (_: Exception) {
-                    ballHiddenForAbsorb = false
-                }
-            }
-
             val s = screen()
             lp.width = s.x
             lp.height = s.y
             lp.x = 0
             lp.y = 0
-            lp.flags = lp.flags and
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-            lp.softInputMode =
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         } else {
             lp.width = bubbleW
             lp.height = lastH
-            lp.flags = lp.flags or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            lp.softInputMode =
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
             placeBubble()
         }
 
@@ -859,14 +847,6 @@ class OverlayService : Service() {
             try {
                 wm.updateViewLayout(bubble, lp)
             } catch (_: Exception) {}
-        }
-
-        // Restore Nemo at its saved position only after leaving ABSORB.
-        if (!on && ballHiddenForAbsorb && ::ball.isInitialized) {
-            try {
-                if (!ball.isAttachedToWindow) wm.addView(ball, ballLp)
-            } catch (_: Exception) {}
-            ballHiddenForAbsorb = false
         }
     }
 
@@ -1718,3 +1698,6 @@ class OverlayService : Service() {
         }
     }
 }
+
+
+
