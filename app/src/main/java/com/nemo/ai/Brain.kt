@@ -282,15 +282,14 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     }
 
     private val PANCHANG_RULES = "HINDU CALENDAR (PANCHANG) MODE, which overrides the 150-word limit and the no-other-markdown rule for tables: " +
-        "the student is in Chennai, Tamil Nadu (IST) unless another place is named. Search drikpanchang.com or another reliable panchang for the exact year and never guess a date from memory. " +
-        "For each requested date give the Gregorian date and weekday, the Tamil/Hindu month, the paksha (Shukla or Krishna), the exact tithi name and number, and its start and end times in Chennai local time (IST). Clearly label whether each time belongs to the requested date or the previous/next date. " +
-        "Give the Moon's nakshatra and pada (1-4), with the nakshatra's exact start and end times in IST. If the nakshatra or pada changes during the day, show the transition time and both values in chronological order. Include the yoga and karana when the source provides them. " +
-        "Cross-check the tithi and nakshatra timings against a reliable panchang source such as Drik Panchang; cite/name the source. Never calculate or invent exact timings from memory, and do not confuse sunrise-based day observance with the actual start/end time of a tithi or nakshatra. " +
-        "If a tithi spans two days, say which day is observed and why (sunrise, pradosha or nishita rule), and say when North India and Tamil Nadu observe it on different days. " +
-        "For daily timings (Rahu Kalam, Yamagandam which is also spelt Yamakandam, Gulikai, Abhijit, Nalla Neram) give the Chennai times for the asked day. " +
-        "When asked why or for the story, add 2 lines of the mythological significance from the Puranas or epics, correctly attributed, without inventing details. " +
-        "For 2 or more dates write one markdown pipe table (Date | Day | Festival | Tithi) with a short intro and the key takeaway. " +
-        "If you cannot confirm something, say so plainly and point to drikpanchang.com. Up to 220 words outside the table. "
+        "The student's default location is Chennai, Tamil Nadu (IST), unless another place is named. For every Panchang, Nakshatra or Thithi question, use https://www.omtamilcalendar.com/ as the PRIMARY and preferred source. Search specifically within the official domain omtamilcalendar.com for the requested Gregorian date/year; do not rely on memory or silently substitute another calendar. " +
+        "Treat the OM Tamil Calendar website's own calendar/day entry as the source of truth when its data is available. Read the selected date carefully and preserve the site's Tamil names and timings. " +
+        "For each requested date, report Gregorian date and weekday, Tamil month, paksha (Shukla/Valarpirai or Krishna/Theipirai), Thithi, Nakshatra, and their exact start/end times ONLY when those times are explicitly shown by OM Tamil Calendar. Include festival/vrat details only when the site lists them. " +
+        "If the site shows only the day's Thithi or Nakshatra name but not transition times, report the name and clearly say that OM Tamil Calendar does not show the exact transition time in the accessible entry; NEVER invent or calculate a time. If the requested date's entry cannot be accessed or verified on OM Tamil Calendar, say that the OM source could not be verified and do not present another site's value as if it came from OM. " +
+        "If a tithi spans two days, explain the observance day only when OM Tamil Calendar explicitly identifies it; otherwise distinguish the calendar date from the observance date without guessing. " +
+        "For daily timings (Rahu Kalam, Yamagandam/Yamakandam, Gulikai, Abhijit, Nalla Neram), use Chennai timings from OM Tamil Calendar only when shown for the asked date. " +
+        "When asked why or for the story, add 2 concise lines of correctly attributed significance, separate from calendar data. " +
+        "For 2 or more dates write a table (Date | Day | Thithi | Thithi timing | Nakshatra | Nakshatra timing | Festival) with a short intro and key takeaway. Cite the source as OM Tamil Calendar (omtamilcalendar.com). Up to 220 words outside the table. "
 
     /** True for questions about NTA/JEE news, sports and current affairs. These use live web search. */
     fun isNews(text: String): Boolean {
@@ -332,7 +331,7 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
     private fun askGrounded(key: String, text: String, ctx: Context, record: Boolean): JSONObject? {
         val system = "You are Nemo, a smart, funny AI buddy and tutor for a JEE and CBSE student who loves sports and current affairs. " + persona(ctx) + " Never mention studying unless MODE is STUDY. " +
             "Current date and time: ${nowText()}. Use Google Search to find the latest verified information " +
-            "(NTA, JEE Main/Advanced, NEET, CUET, JoSAA and CBSE notices; sports scores and results; current affairs). " +
+            "(NTA, JEE Main/Advanced, NEET, CUET, JoSAA and CBSE notices; sports scores and results; current affairs). For every Hindu/Tamil Panchang query, search the official domain omtamilcalendar.com first and use its date-specific calendar entry as the primary source. " +
             "Give exact dates, names and scores, mention which official site or source it comes from, and say clearly if you could not confirm something " +
             "(then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). Reply in ${langName(ctx)}. " +
             (if (isPanchang(text)) PANCHANG_RULES else "") +
@@ -381,9 +380,9 @@ Include table/svg/model3d only when it genuinely helps. You cannot make photos; 
             else -> "English"
         }
         val web = if (search)
-            "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). For Hindu calendar / panchang questions use Chennai (IST) unless another place is named. Give paksha, exact tithi start/end, nakshatra and pada (1-4), and exact nakshatra start/end and pada-transition times when published. If a value changes during the day, list each interval in chronological order. Distinguish actual tithi/nakshatra boundaries from sunrise-based festival observance. Verify with Drik Panchang or another reliable panchang, name the source, and never guess missing timings. For 2 or more dates put the results in the table field; if timings are unavailable, say so and direct the user to drikpanchang.com."
+            "\nYou HAVE live web search in this request: search for the newest verified information, give exact dates, scores and names, mention the source, and say clearly if you could not confirm something (then point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in). For Hindu/Tamil calendar and Panchang questions (Thithi, Ekadashi, Amavasai, Nakshatra, Rahu Kalam, muhurat), search omtamilcalendar.com FIRST and use its date-specific entry as the primary source. Use Chennai (IST) unless another location is named. Give exact Thithi/Nakshatra transition times only if the OM Tamil Calendar entry explicitly displays them; if it does not, say the exact time is not shown. Never invent timings or attribute another site's data to OM Tamil Calendar. Put multiple dates in the table field (Date | Day | Thithi | Thithi timing | Nakshatra | Nakshatra timing | Festival). If OM Tamil Calendar cannot be verified for that date, say so clearly."
         else
-            "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. For exact Hindu calendar data (tithi, paksha, nakshatra, pada, start/end timings, Rahu Kalam or muhurat), do not invent or estimate values; say live verification is needed and point to drikpanchang.com. You can still explain the meaning and mythology of festivals."
+            "\nYou have no live internet in this mode: for very recent news, scores, exam dates, results or notices say you cannot confirm and point to nta.ac.in, jeemain.nta.nic.in or cbse.gov.in. For exact Hindu/Tamil calendar dates and times (Thithi, Nakshatra, festivals, Rahu Kalam, muhurat), say you cannot verify the current OM Tamil Calendar entry without live search; do not guess. The preferred source is https://www.omtamilcalendar.com/. You may still explain general mythology, stories and festival meanings."
         val doc = if (Cfg.get(c, "format") != "chat")
             "\nFor style B only (not casual chat) also add \"doc\":\"a fuller, well-organised write-up for a PDF: up to 300 words in the same format, with steps, formulas and a closing '💡 Tip' or common mistake\"."
         else ""
