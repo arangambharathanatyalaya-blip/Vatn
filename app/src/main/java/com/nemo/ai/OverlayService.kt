@@ -1562,8 +1562,14 @@ class OverlayService : Service() {
 
     // ---------- wake word ----------
 
+    // Accepted wake phrases: "Nemo", "Hi Nemo", "Hey Nemo", "Dei Nemo",
+    // "Nemo bro", and the standalone call "Bro".
     private val WAKE = Regex(
-        "(?<!\\p{L})(nemo|nimo|neemo|nemou|memo|namo|நீமோ|நெமோ|நிமோ|नीमो|निमो|नेमो)(?!\\p{L})[,.!?]?\\s*",
+        "^(?:(?:hi|hey|dei)\\s+)?(?:nemo|nimo|neemo|nemou|memo|namo|நீமோ|நெமோ|நிமோ|नीमो|निमो|नेमो)(?:\\s+bro)?[,.!?]?\\s*",
+        RegexOption.IGNORE_CASE
+    )
+    private val BRO_WAKE = Regex(
+        "^bro[,.!?]?\\s*",
         RegexOption.IGNORE_CASE
     )
 
@@ -1669,7 +1675,8 @@ class OverlayService : Service() {
     private fun heard(t: String) {
         if (busy) return
 
-        val m = WAKE.find(t)
+        // Check the full Nemo phrase first, then allow "Bro" by itself.
+        val m = WAKE.find(t) ?: BRO_WAKE.find(t)
 
         if (m != null) {
             val rest = t.substring(
