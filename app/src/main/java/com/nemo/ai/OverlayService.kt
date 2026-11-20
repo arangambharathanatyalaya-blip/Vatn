@@ -14,6 +14,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.provider.MediaStore
+import android.util.Base64
 import android.speech.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -661,6 +663,11 @@ class OverlayService : Service() {
 
         @JavascriptInterface
         fun pic() { h.post { exportLast("picture", true) } }
+
+        @JavascriptInterface
+        fun save3dImage(dataUrl: String) {
+            h.post { save3dPicture(dataUrl) }
+        }
 
         @JavascriptInterface
         fun share() { h.post { shareLast() } }
@@ -1323,6 +1330,49 @@ class OverlayService : Service() {
         if (o.optString("say").length < 80 && !o.has("table") && !o.has("svg")) return
 
         exportLast(if (fmt == "picture") "picture" else "pdf", true)
+    }
+
+    private fun save3dPicture(dataUrl: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            toast("Saving 3D pictures requires Android 10 or newer")
+            return
+        }
+        try {
+            val encoded = dataUrl.substringAfter("base64,", "")
+            if (encoded.isBlank()) {
+                toast("Could not read the 3D picture")
+                return
+            }
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "Nemo_3D_${System.currentTimeMillis()}.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Nemo")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) {
+                toast("Could not save the 3D picture")
+                return
+            }
+            val written = contentResolver.openOutputStream(uri)?.use { it.write(bytes); true } ?: false
+            if (!written) {
+                contentResolver.delete(uri, null, null)
+                toast("Could not save the 3D picture")
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                contentResolver.update(uri, done, null, null)
+            }
+            lastUri = uri
+            lastMime = "image/png"
+            toast("3D model and annotations saved in Pictures/Nemo 🖼️")
+        } catch (_: Exception) {
+            toast("Could not save the 3D picture")
+        }
     }
 
     private fun exportLast(kind: String, open: Boolean) {
