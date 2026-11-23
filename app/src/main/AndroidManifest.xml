@@ -2,23 +2,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Existing permissions -->
+    <!-- Permissions -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
-
-    <!-- Foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-
-    <!-- Notifications and reminders -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <queries>
         <intent>
@@ -30,7 +28,6 @@
         android:label="Nemo"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
-        <!-- Main app -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -42,40 +39,25 @@
 
         </activity>
 
-        <!-- Quick chat -->
         <activity
             android:name=".QuickActivity"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
-        <!-- PDF generator -->
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
 
-        <!-- Vedantu login -->
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
 
-        <!-- Photo selection -->
-        <activity
-            android:name=".PhotoPickerActivity"
-            android:exported="false"
-            android:noHistory="true" />
-
-        <!-- Existing class reminders -->
+        <!-- Existing Nemo receivers -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
 
-        <!-- New topic reminders -->
-        <receiver
-            android:name=".TaskAlarmReceiver"
-            android:exported="false" />
-
-        <!-- Restore reminders after restart -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -87,19 +69,23 @@
 
         </receiver>
 
-        <!-- Existing daily brief service -->
+        <!-- Topic task reminder receiver -->
+        <receiver
+            android:name=".TaskReminderReceiver"
+            android:exported="false" />
+
+        <!-- Existing Nemo services -->
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Existing floating Nemo service -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Nemo screen reader -->
+        <!-- Nemo accessibility screen reader -->
         <service
             android:name=".NemoAccess"
             android:exported="false"
