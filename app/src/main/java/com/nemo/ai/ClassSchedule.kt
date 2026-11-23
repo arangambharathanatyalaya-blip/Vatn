@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.annotation.SuppressLint
@@ -8,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.ContextThemeWrapper
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,183 +19,654 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Lets Nemo browse the WHOLE Vedantu website with your saved login.
- * Flow: open your course page -> collect every vedantu.com link on it -> the AI picks the pages that
- * hold the answer -> open them -> Nemo answers from all that text.
- * You can also paste any vedantu.com link in your question and Nemo opens it directly.
+ * Nemo's Vedantu timetable reader.
+ *
+ * Uses the saved Vedantu login cookies.
+ * Loads the schedule page and extracts its visible text.
  */
 object ClassSchedule {
-    const val URL = "https://www.vedantu.com/learning/course-details/69932478d0bf3364a8a71333?bundleEnrollmentId=69f997fae422e83322ccfcc8&activeTab=schedule"
-    private const val CACHE_MS = 5 * 60 * 1000L
+
+    const val URL =
+        "https://www.vedantu.com/learning/course-details/69932478d0bf3364a8a71333?bundleEnrollmentId=69f997fae422e83322ccfcc8&activeTab=schedule"
+
+    private const val CACHE_MS = 2 * 60 * 1000L
     private val I = RegexOption.IGNORE_CASE
 
-    class Result(val text: String, val needsLogin: Boolean)
-    class Page(val url: String, val text: String, val links: List<Pair<String, String>>, val login: Boolean)
+    class Result(
+        val text: String,
+        val needsLogin: Boolean
+    )
 
-    // ---------- what counts as a Vedantu question ----------
-    private val ASK = Regex("\\b(class|classes|lecture|lectures|session|sessions|timetable|time table|batch)\\b", I)
-    private val WHEN = Regex("\\b(schedule|timing|timings|when|what time|next|today|today's|tomorrow|tomorrow's|tonight|upcoming|which|any)\\b", I)
-    private val GRADE = Regex("\\bclass\\s*(?:\\d{1,2}|xi|xii|x)\\b|\\b\\d{1,2}(?:th)?\\s*class\\b", I)
-    private val SITE = Regex("\\bvedantu\\b|\\bmy\\s+(?:homework|assignments?|worksheets?|tests?|test results?|recordings?|recorded classes|batch|courses?|attendance|doubts?|study material|notes|teachers?|classes|class|schedule|timetable|lectures?|performance|rank|marks|results?)\\b", I)
-    private val LOGIN = Regex("\\b(?:log ?in|sign ?in)\\b.*\\bvedantu\\b|\\bvedantu\\b.*\\b(?:log ?in|sign ?in)\\b", I)
-    private val LINK = Regex("https?://(?:[\\w-]+\\.)*vedantu\\.com[^\\s]*", I)
+    class Page(
+        val url: String,
+        val text: String,
+        val links: List<Pair<String, String>>,
+        val login: Boolean
+    )
+
+    private val ASK = Regex(
+        "\\b(class|classes|lecture|lectures|session|sessions|timetable|time table|batch)\\b",
+        I
+    )
+
+    private val WHEN = Regex(
+        "\\b(schedule|timing|timings|when|what time|next|today|today's|tomorrow|tomorrow's|tonight|upcoming|which|any)\\b",
+        I
+    )
+
+    private val GRADE = Regex(
+        "\\bclass\\s*(?:\\d{1,2}|xi|xii|x)\\b|\\b\\d{1,2}(?:th)?\\s*class\\b",
+        I
+    )
+
+    private val SITE = Regex(
+        "\\bvedantu\\b|\\bmy\\s+(?:homework|assignments?|worksheets?|tests?|test results?|recordings?|recorded classes|batch|courses?|attendance|doubts?|study material|notes|teachers?|classes|class|schedule|timetable|lectures?|performance|rank|marks|results?)\\b",
+        I
+    )
+
+    private val LOGIN = Regex(
+        "\\b(?:log ?in|sign ?in)\\b.*\\bvedantu\\b|\\bvedantu\\b.*\\b(?:log ?in|sign ?in)\\b",
+        I
+    )
+
+    private val LINK = Regex(
+        "https?://(?:[\\w-]+\\.)*vedantu\\.com[^\\s]*",
+        I
+    )
 
     fun wants(text: String): Boolean {
         val s = text.lowercase().trim()
+
         if (s.length > 160) return false
         if (SITE.containsMatchIn(s)) return true
+
         val g = s.replace(GRADE, " ")
-        return ASK.containsMatchIn(g) && WHEN.containsMatchIn(g)
+
+        return ASK.containsMatchIn(g) &&
+            WHEN.containsMatchIn(g)
     }
 
-    fun wantsLogin(text: String) = LOGIN.containsMatchIn(text.trim())
+    fun wantsLogin(text: String): Boolean {
+        return LOGIN.containsMatchIn(text.trim())
+    }
 
     fun openLogin(ctx: Context) {
-        try { ctx.startActivity(Intent(ctx, VedantuLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        try {
+            ctx.startActivity(
+                Intent(
+                    ctx,
+                    VedantuLoginActivity::class.java
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+        }
     }
 
-    private fun looksLogin(t: String, url: String?): Boolean {
-        if (url?.contains("login", true) == true) return true
-        if (t.length > 1500) return false
-        val hasTime = Regex("\\d{1,2}:\\d{2}\\s?(am|pm)?", I).containsMatchIn(t)
-        return !hasTime && Regex("\\b(log ?in|sign ?in|otp|enter (?:your )?(?:mobile|phone))\\b", I).containsMatchIn(t)
+    private fun looksLogin(
+        text: String,
+        url: String?
+    ): Boolean {
+
+        if (url?.contains("login", true) == true) {
+            return true
+        }
+
+        if (text.length > 1500) return false
+
+        val hasTime = Regex(
+            "\\d{1,2}:\\d{2}\\s?(am|pm)?",
+            I
+        ).containsMatchIn(text)
+
+        return !hasTime &&
+            Regex(
+                "\\b(log ?in|sign ?in|otp|enter (?:your )?(?:mobile|phone))\\b",
+                I
+            ).containsMatchIn(text)
     }
 
-    // ---------- page loading (main thread) ----------
-    private var gen = 0
-    private val cache = HashMap<String, Pair<Long, Page>>()
+    private var generation = 0
 
-    private val JS = """(function(){try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}var o=[],s={};document.querySelectorAll('a[href]').forEach(function(a){var h=a.href.split('#')[0];if(h.indexOf('vedantu.com')<0||s[h])return;var t=(a.innerText||a.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim().slice(0,60);if(!t)return;s[h]=1;o.push([t,h])});return JSON.stringify({t:document.body?document.body.innerText:'',l:o.slice(0,120)})})()"""
+    private val cache =
+        HashMap<String, Pair<Long, Page>>()
 
-    private fun loadPage(wv: WebView, h: Handler, url: String, maxTries: Int, cb: (Page?) -> Unit) {
-        cache[url]?.let { if (System.currentTimeMillis() - it.first < CACHE_MS) { cb(it.second); return } }
-        val my = ++gen
+    private val JS = """
+        (function() {
+            try {
+                window.scrollTo(0, document.body.scrollHeight);
+            } catch(e) {}
+
+            var o = [];
+            var s = {};
+
+            document.querySelectorAll('a[href]').forEach(function(a) {
+                var h = a.href.split('#')[0];
+
+                if (
+                    h.indexOf('vedantu.com') < 0 ||
+                    s[h]
+                ) return;
+
+                var t = (
+                    a.innerText ||
+                    a.getAttribute('aria-label') ||
+                    ''
+                ).replace(/\s+/g, ' ').trim().slice(0, 60);
+
+                if (!t) return;
+
+                s[h] = 1;
+                o.push([t, h]);
+            });
+
+            return JSON.stringify({
+                t: document.body
+                    ? document.body.innerText
+                    : '',
+                l: o.slice(0, 120)
+            });
+        })()
+    """.trimIndent()
+
+    /**
+     * Call on the main thread.
+     */
+    private fun loadPage(
+        wv: WebView,
+        h: Handler,
+        url: String,
+        maxTries: Int,
+        callback: (Page?) -> Unit
+    ) {
+
+        val cached = cache[url]
+
+        if (
+            cached != null &&
+            System.currentTimeMillis() - cached.first < CACHE_MS
+        ) {
+            callback(cached.second)
+            return
+        }
+
+        val myGeneration = ++generation
+
         wv.loadUrl(url)
-        var last = ""
+
+        var lastText = ""
         var tries = 0
+
         val poll = object : Runnable {
+
             override fun run() {
-                if (my != gen) return
-                wv.evaluateJavascript(JS) { raw ->
-                    if (my != gen) return@evaluateJavascript
-                    var txt = ""
-                    val links = ArrayList<Pair<String, String>>()
-                    try {
-                        val j = JSONObject(JSONArray("[$raw]").getString(0))
-                        txt = j.optString("t").replace(Regex("\\n{3,}"), "\n\n").trim()
-                        val l = j.optJSONArray("l")
-                        if (l != null) for (i in 0 until l.length()) { val e = l.getJSONArray(i); links.add(e.getString(0) to e.getString(1)) }
-                    } catch (_: Exception) {}
-                    tries++
-                    val stable = txt.length > 300 && txt == last
-                    last = txt
-                    val login = tries >= 3 && looksLogin(txt, wv.url)
-                    when {
-                        login -> cb(Page(url, txt, links, true))
-                        stable -> {
-                            val pg = Page(url, txt, links, false)
-                            cache[url] = System.currentTimeMillis() to pg
-                            cb(pg)
+
+                if (myGeneration != generation) {
+                    return
+                }
+
+                try {
+
+                    wv.evaluateJavascript(JS) { raw ->
+
+                        if (myGeneration != generation) {
+                            return@evaluateJavascript
                         }
-                        tries >= maxTries -> cb(if (txt.length > 100) Page(url, txt, links, false) else null)
-                        else -> h.postDelayed(this, 1500)
+
+                        var text = ""
+                        val links =
+                            ArrayList<Pair<String, String>>()
+
+                        try {
+
+                            val wrapped = JSONArray("[$raw]")
+                            val jsonString =
+                                wrapped.getString(0)
+
+                            val json =
+                                JSONObject(jsonString)
+
+                            text = json.optString("t")
+                                .replace(
+                                    Regex("\\n{3,}"),
+                                    "\n\n"
+                                )
+                                .trim()
+
+                            val linkArray =
+                                json.optJSONArray("l")
+
+                            if (linkArray != null) {
+
+                                for (
+                                    i in 0 until linkArray.length()
+                                ) {
+
+                                    val entry =
+                                        linkArray.optJSONArray(i)
+                                            ?: continue
+
+                                    if (entry.length() < 2) {
+                                        continue
+                                    }
+
+                                    links.add(
+                                        entry.optString(0) to
+                                            entry.optString(1)
+                                    )
+                                }
+                            }
+
+                        } catch (_: Exception) {
+                        }
+
+                        tries++
+
+                        val stable =
+                            text.length > 300 &&
+                                text == lastText
+
+                        lastText = text
+
+                        val login =
+                            tries >= 3 &&
+                                looksLogin(text, wv.url)
+
+                        when {
+
+                            login -> {
+                                callback(
+                                    Page(
+                                        url,
+                                        text,
+                                        links,
+                                        true
+                                    )
+                                )
+                            }
+
+                            stable -> {
+
+                                val page = Page(
+                                    url,
+                                    text,
+                                    links,
+                                    false
+                                )
+
+                                cache[url] =
+                                    System.currentTimeMillis() to page
+
+                                callback(page)
+                            }
+
+                            tries >= maxTries -> {
+
+                                callback(
+                                    if (text.length > 100) {
+                                        Page(
+                                            url,
+                                            text,
+                                            links,
+                                            false
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
+
+                            else -> {
+                                h.postDelayed(this, 1500)
+                            }
+                        }
                     }
+
+                } catch (_: Exception) {
+                    callback(null)
                 }
             }
         }
+
         h.postDelayed(poll, 3000)
     }
 
-    /** Loads only the schedule page (for the morning brief and class reminders). Call on the main thread. */
+    /**
+     * Reads the Vedantu schedule page.
+     *
+     * The callback is always returned on the main thread.
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    fun loadSchedule(ctx: Context, done: (Result?) -> Unit) {
-        val h = Handler(Looper.getMainLooper())
-        val wv = WebView(ctx.applicationContext)
-        wv.settings.javaScriptEnabled = true
-        wv.settings.domStorageEnabled = true
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
-        wv.webViewClient = WebViewClient()
-        loadPage(wv, h, URL, 14) { p ->
-            try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
-            done(if (p == null) null else Result(p.text, p.login))
+    fun loadSchedule(
+        ctx: Context,
+        done: (Result?) -> Unit
+    ) {
+
+        val handler = Handler(Looper.getMainLooper())
+
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post {
+                loadSchedule(ctx, done)
+            }
+            return
+        }
+
+        val themedContext = ContextThemeWrapper(
+            ctx,
+            android.R.style.Theme_Material_Light_NoActionBar
+        )
+
+        val webView = try {
+            WebView(themedContext)
+        } catch (_: Exception) {
+            done(null)
+            return
+        }
+
+        try {
+
+            webView.settings.javaScriptEnabled = true
+            webView.settings.domStorageEnabled = true
+            webView.settings.loadsImagesAutomatically = false
+            webView.settings.blockNetworkImage = true
+
+            CookieManager.getInstance().setAcceptCookie(true)
+
+            CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(webView, true)
+
+            webView.webViewClient = WebViewClient()
+
+            loadPage(
+                webView,
+                handler,
+                URL,
+                20
+            ) { page ->
+
+                val result = try {
+
+                    if (page == null) {
+                        null
+                    } else {
+                        Result(
+                            page.text,
+                            page.login
+                        )
+                    }
+
+                } catch (_: Exception) {
+                    null
+                }
+
+                try {
+                    webView.stopLoading()
+                    webView.destroy()
+                } catch (_: Exception) {
+                }
+
+                done(result)
+            }
+
+        } catch (_: Exception) {
+
+            try {
+                webView.destroy()
+            } catch (_: Exception) {
+            }
+
+            done(null)
         }
     }
 
-    /** Call on the main thread. [done] runs on the main thread: null = could not load, Result.needsLogin = log in first. */
+    /**
+     * Loads Vedantu pages relevant to a user's question.
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    fun load(ctx: Context, question: String, done: (Result?) -> Unit) {
-        val app = ctx.applicationContext
-        val h = Handler(Looper.getMainLooper())
-        val wv = WebView(app)
-        wv.settings.javaScriptEnabled = true
-        wv.settings.domStorageEnabled = true
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
-        wv.webViewClient = WebViewClient()
+    fun load(
+        ctx: Context,
+        question: String,
+        done: (Result?) -> Unit
+    ) {
+
+        val handler = Handler(Looper.getMainLooper())
+
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post {
+                load(ctx, question, done)
+            }
+            return
+        }
+
+        val themedContext = ContextThemeWrapper(
+            ctx,
+            android.R.style.Theme_Material_Light_NoActionBar
+        )
+
+        val webView = try {
+            WebView(themedContext)
+        } catch (_: Exception) {
+            done(null)
+            return
+        }
 
         var closed = false
-        fun finish(r: Result?) {
+
+        fun finish(result: Result?) {
+
             if (closed) return
+
             closed = true
-            gen++
-            try { wv.stopLoading(); wv.destroy() } catch (_: Exception) {}
-            done(r)
+            generation++
+
+            try {
+                webView.stopLoading()
+                webView.destroy()
+            } catch (_: Exception) {
+            }
+
+            done(result)
+        }
+
+        try {
+
+            webView.settings.javaScriptEnabled = true
+            webView.settings.domStorageEnabled = true
+            webView.settings.loadsImagesAutomatically = false
+            webView.settings.blockNetworkImage = true
+
+            CookieManager.getInstance().setAcceptCookie(true)
+
+            CookieManager.getInstance()
+                .setAcceptThirdPartyCookies(webView, true)
+
+            webView.webViewClient = WebViewClient()
+
+        } catch (_: Exception) {
+            finish(null)
+            return
         }
 
         val pages = ArrayList<Page>()
-        fun combine(): String = pages.joinToString("\n\n") { "=== PAGE: ${it.url} ===\n" + it.text.take(4000) }.take(10000)
 
-        fun next(it: Iterator<String>) {
-            if (!it.hasNext() || pages.size >= 4) { finish(Result(combine(), false)); return }
-            loadPage(wv, h, it.next(), 10) { p ->
-                if (p != null && !p.login) pages.add(p)
-                next(it)
+        fun combine(): String {
+
+            return pages.joinToString("\n\n") {
+                "=== PAGE: ${it.url} ===\n" +
+                    it.text.take(4000)
+            }.take(10000)
+        }
+
+        fun next(urls: Iterator<String>) {
+
+            if (
+                !urls.hasNext() ||
+                pages.size >= 4
+            ) {
+                finish(
+                    Result(
+                        combine(),
+                        false
+                    )
+                )
+                return
+            }
+
+            loadPage(
+                webView,
+                handler,
+                urls.next(),
+                12
+            ) { page ->
+
+                if (page != null && !page.login) {
+                    pages.add(page)
+                }
+
+                next(urls)
             }
         }
 
-        val direct = LINK.find(question)?.value?.trimEnd('.', ',', ')', '?', '!')
-        loadPage(wv, h, direct ?: URL, 14) { p1 ->
+        val direct = LINK.find(question)
+            ?.value
+            ?.trimEnd('.', ',', ')', '?', '!')
+
+        loadPage(
+            webView,
+            handler,
+            direct ?: URL,
+            20
+        ) { firstPage ->
+
             when {
-                p1 == null -> finish(null)
-                p1.login -> finish(Result(p1.text, true))
+
+                firstPage == null -> {
+                    finish(null)
+                }
+
+                firstPage.login -> {
+                    finish(
+                        Result(
+                            firstPage.text,
+                            true
+                        )
+                    )
+                }
+
                 else -> {
-                    pages.add(p1)
-                    if (direct != null) { finish(Result(combine(), false)) }
-                    else Thread {
-                        val urls = Brain.pickLinks(app, question, p1.text, p1.links)
-                        h.post { next(urls.iterator()) }
-                    }.start()
+
+                    pages.add(firstPage)
+
+                    if (direct != null) {
+
+                        finish(
+                            Result(
+                                combine(),
+                                false
+                            )
+                        )
+
+                    } else {
+
+                        Thread {
+
+                            val urls = try {
+                                Brain.pickLinks(
+                                    ctx.applicationContext,
+                                    question,
+                                    firstPage.text,
+                                    firstPage.links
+                                )
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+
+                            handler.post {
+                                if (!closed) {
+                                    next(urls.iterator())
+                                }
+                            }
+
+                        }.start()
+                    }
                 }
             }
         }
     }
 }
 
-/** Opens Vedantu once so you can log in. The login is saved and reused by Nemo for every Vedantu page. */
+/**
+ * Opens Vedantu so the student can log in.
+ * The WebView cookies are reused by Nemo.
+ */
 class VedantuLoginActivity : Activity() {
+
+    private var webView: WebView? = null
+
     @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
         val root = FrameLayout(this)
+
         val wv = WebView(this)
+        webView = wv
+
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
+
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+
+        CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(wv, true)
+
         wv.webViewClient = WebViewClient()
         wv.loadUrl(ClassSchedule.URL)
-        root.addView(wv, FrameLayout.LayoutParams(-1, -1))
-        val btn = Button(this).apply {
+
+        root.addView(
+            wv,
+            FrameLayout.LayoutParams(
+                -1,
+                -1
+            )
+        )
+
+        val button = Button(this).apply {
+
             text = "Done ✅ I'm logged in"
+
             setOnClickListener {
                 CookieManager.getInstance().flush()
                 finish()
             }
         }
-        root.addView(btn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 96 })
+
+        root.addView(
+            button,
+            FrameLayout.LayoutParams(
+                -2,
+                -2,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = 96
+            }
+        )
+
         setContentView(root)
     }
 
-    override fun onPause() { CookieManager.getInstance().flush(); super.onPause() }
+    override fun onPause() {
+        CookieManager.getInstance().flush()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        try {
+            webView?.stopLoading()
+            webView?.destroy()
+        } catch (_: Exception) {
+        }
+
+        webView = null
+        super.onDestroy()
+    }
 }
