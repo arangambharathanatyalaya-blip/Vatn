@@ -1,6 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    
-<?xml version="1.0" encoding="utf-8"?>
+
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Permissions -->
@@ -9,6 +7,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -17,7 +16,6 @@
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <queries>
         <intent>
@@ -29,6 +27,7 @@
         android:label="Nemo"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- Main application screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -38,24 +37,29 @@
             </intent-filter>
         </activity>
 
+        <!-- Quick chat -->
         <activity
             android:name=".QuickActivity"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- PDF generator -->
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
 
+        <!-- Vedantu login -->
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
 
+        <!-- Alarm receiver -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
 
+        <!-- Restart reminders after device reboot -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -65,32 +69,39 @@
             </intent-filter>
         </receiver>
 
+        <!-- Topic task reminders -->
         <receiver
             android:name=".TaskReminderReceiver"
             android:exported="false" />
 
+        <!-- Daily brief service -->
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Floating Nemo assistant -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Accessibility service -->
         <service
             android:name=".NemoAccess"
             android:exported="false"
             android:label="Nemo screen reader"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
+
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/nemo_access" />
         </service>
 
     </application>
+
 </manifest>
