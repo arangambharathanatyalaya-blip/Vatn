@@ -1,4 +1,5 @@
 
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Permissions -->
@@ -53,6 +54,12 @@
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
+
+        <!-- Photo picker -->
+        <activity
+            android:name=".PhotoPickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true" />
 
         <!-- Alarm receiver -->
         <receiver
