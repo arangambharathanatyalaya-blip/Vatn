@@ -1111,6 +1111,14 @@ class OverlayService : Service() {
 
         val trimmed = text.trim()
 
+        // Open installed apps directly for typed and recognized voice commands.
+        // Normal chat continues through the existing handlers below.
+        AppLauncher.handleCommand(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message))
+            speak(message)
+            return
+        }
+
         // PDF requests are handled inside the existing floating chat.
         if (isPdfRequest(trimmed)) {
             createPdfFromChat(trimmed)
