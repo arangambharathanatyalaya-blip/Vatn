@@ -366,7 +366,10 @@ Include table/svg/model3d only when it genuinely helps. For 3D requests, create 
                 val gr = JSONObject().put("say", full).put("doc", full)
                 try { fixTables(gr) } catch (_: Exception) {}
                 return gr
-            } catch (e: Exception) { return null }
+            } catch (e: Exception) {
+    e.printStackTrace()
+    continue
+}
         }
         return null
     }
