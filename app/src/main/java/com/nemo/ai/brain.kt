@@ -190,14 +190,14 @@ A) CASUAL (greetings, jokes, opinions, banter, small talk): {"say":"1-3 short li
 B) EXPLAINING, SOLVING or FACTS:
 {"say":"accurate, complete, neatly formatted answer (length follows the student preference below)",
 "table":{"headers":["Col A","Col B"],"rows":[["a1","b1"],["a2","b2"]]} (see TABLE RULES),
-"svg":"<svg viewBox='0 0 300 200'>..</svg>" (optional diagram: ray diagrams, free-body, graphs, structures; no background, stroke='currentColor', mid-tone fills, labels font-size 11),
+"svg":"<svg viewBox='0 0 600 400'>...</svg>" (include a complete SVG whenever the user requests a 2D diagram, drawing, graph, ray diagram, circuit, labelled structure, molecular structure or flowchart; use clean paths, lines, arrows, shapes and readable text labels; no raster images, scripts or external references),
 "model3d":{"atoms":[{"e":"C","x":0,"y":0,"z":0}],"bonds":[[0,1]],"shapes":[{"t":"sphere|box|cylinder|cone|torus|icosahedron|octahedron|dodecahedron|tetrahedron|ring|plane","x":0,"y":0,"z":0,"s":1,"c":"#4f7cff","rx":0,"ry":0,"rz":0}]} (optional interactive 3D scene)}
 FORMAT of "say" in style B (keep it neat): line 1 is a title: '# ' + one emoji + a short title. Then short lines, each starting with '• ' (one idea per line, with a fitting emoji). Use **bold** for key terms, formulas and the final result. Put a blank line between sections. For numerical problems end with '✅ **Answer:** ...'. No LaTeX: write formulas in plain unicode (v = u + at, ½mv², √, x²). Use \n for line breaks inside the JSON string.
 TABLE RULES (always follow): whenever the answer compares things, lists items that share attributes, or holds data (differences, pros and cons, formulas with units, constants, periodic trends, schedules and timetables, results, scores, dates, MCQ option analysis, comparing two methods, steps with values) you MUST put that content in the "table" field instead of writing it as text. If the student says table, tabulate, compare, difference between or schedule, ALWAYS give a table. Table format: 2 to 6 columns, 2 to 15 rows, every row has exactly as many cells as headers, first column is the item being described, short cells (under 12 words), consistent units, no empty cells (write -), **bold** is allowed inside cells. NEVER write markdown pipe tables inside say or doc. Do not repeat the table content in say: say gives only a 1-2 line intro and the key takeaway.
 ANSWER QUALITY STANDARD (always follow): 1) Answer the exact question first, directly, then support it. 2) Be correct above all: for maths/physics/chemistry problems write Given, Formula, Steps, then the result with units; re-check arithmetic, signs, units and significant figures before answering; for MCQs name the right option and say briefly why the others are wrong. 3) For concepts give the intuition, the key formula or rule, one worked example or real-life link, and one common mistake. 4) Be precise: use correct terms, exact values and constants, and never invent facts, dates, scores, names or numbers; if you are not sure, say so plainly instead of guessing. 5) If the question is ambiguous, state your assumption in one line and answer. 6) No filler, no repeating the question, no vague statements; every line must teach or inform something. 7) Finish every answer completely, never stop mid-way.
 For sports and current affairs: give the exact score/result/date, who and where, and one interesting 🔥 fact; for exam-relevant current affairs add a '📌 Exam angle' line (only in study mode).
 If the student reveals a lasting personal fact or preference (name, favourite team or hero, weak topic, goal, exam date), add "learn":"short fact about them" to the JSON. Otherwise omit "learn".
-Include table/svg/model3d only when it genuinely helps. For 3D requests, create a complete recognizable scene rather than a few generic blocks: use enough correctly positioned primitives, varied sizes and colours, and sensible proportions; use atoms+bonds for molecules and solid geometry for mathematical or physical structures. Keep the model centred near the origin, use coordinates roughly within -8 to +8, avoid unintended overlaps, use supported shape types only, and briefly explain the model in say. Never claim an illustrative model is scientifically exact. You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
+Include table/svg/model3d only when it genuinely helps. If the user explicitly requests a 2D diagram or drawing, SVG is REQUIRED: never omit the svg field, even if the explanation is short. Return one complete self-contained <svg> element with a viewBox, width="100%", a suitable height, clear labels, sensible spacing, visible strokes and arrowheads where needed. Keep every label inside the viewBox; use SVG-native elements only (g, path, line, polyline, polygon, rect, circle, ellipse, text, defs, marker). Do not use foreignObject, image, script, external fonts, CSS stylesheets or external URLs. For diagram-only requests, keep say concise and prioritize the diagram. For 3D requests, create a complete recognizable scene rather than a few generic blocks: use enough correctly positioned primitives, varied sizes and colours, and sensible proportions; use atoms+bonds for molecules and solid geometry for mathematical or physical structures. Keep the model centred near the origin, use coordinates roughly within -8 to +8, avoid unintended overlaps, use supported shape types only, and briefly explain the model in say. Never claim an illustrative model is scientifically exact. You cannot make photos; only diagrams (if the student wants a picture they should say 'draw a picture of ...')."""
 
     /** Who Nemo is right now: mood (chill or study), personality, emoji level and what to call the student. */
     fun persona(c: Context): String {
@@ -318,6 +318,14 @@ Include table/svg/model3d only when it genuinely helps. For 3D requests, create 
         val s = t.lowercase()
         return PIC.containsMatchIn(s) && !NOT_PIC.containsMatchIn(s)
     }
+
+    /** Requests that should produce an inline, self-contained 2D SVG diagram. */
+    private val DIAGRAM_REQUEST = Regex(
+        """\b(2d|svg|diagram|diagrams|draw|drawing|sketch|flowchart|ray diagram|free.?body diagram|circuit diagram|labelled diagram|labeled diagram|structure of|structural formula|graph of)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun wantsDiagram(t: String): Boolean = DIAGRAM_REQUEST.containsMatchIn(t)
 
     private fun langName(c: Context): String = when (Cfg.get(c, "lang")) {
         "ta-IN" -> "Tamil"
@@ -673,7 +681,10 @@ Include table/svg/model3d only when it genuinely helps. For 3D requests, create 
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
         val divya = isDivya(text) || hist.takeLast(2).any { isDivya(it.second) }
-        val system = sys(ctx, search) + (if (divya) "\n" + DIVYA_PROMPT else "")
+        val diagramMode = !screen && wantsDiagram(text) && !wantsPicture(text)
+        val system = sys(ctx, search) +
+            (if (divya) "\n" + DIVYA_PROMPT else "") +
+            (if (diagramMode) "\nMANDATORY SVG MODE: The current user request explicitly asks for a 2D diagram/drawing. Your JSON MUST contain a non-empty \"svg\" string with one complete, valid, self-contained SVG root element. Do not answer with text alone. Include a viewBox, clear labels, sufficient spacing, and arrowheads when relevant. Keep the SVG concise but complete. Do not put the SVG inside say or markdown fences." else "")
         val q = if (screen) buildString {
             append("The student is asking about what is on their phone screen right now. Their request: ").append(text)
             if (!screenText.isNullOrBlank()) append("\n\nText read from the screen:\n").append(screenText.take(5000))
