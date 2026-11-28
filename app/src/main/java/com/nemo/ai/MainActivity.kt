@@ -99,7 +99,7 @@ class MainActivity : Activity() {
             )
         })
 
-        root.addView(btn("2. Optional: microphone & notifications") {
+        root.addView(btn("2. Allow notifications (required for reminders) & microphone") {
             val permissions = mutableListOf<String>()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
@@ -214,6 +214,16 @@ class MainActivity : Activity() {
                 Intent(this, OverlayService::class.java).setAction("STOP")
             )
         })
+
+        // Android 13+ blocks all reminder notifications until this permission is granted.
+        // Ask once on first launch; the settings button above remains available if declined.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("notification_prompted", false)
+        ) {
+            prefs.edit().putBoolean("notification_prompted", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
     }
 
     private fun toast(message: String) {
