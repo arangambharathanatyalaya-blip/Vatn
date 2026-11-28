@@ -18,8 +18,15 @@
         android:maxSdkVersion="32" />
 
     <queries>
+        <!-- Keep speech-recognition service visibility. -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+
+        <!-- Allow Nemo to discover apps that expose a launcher icon. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
