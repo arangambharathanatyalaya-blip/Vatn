@@ -2,41 +2,54 @@ name: Build Nemo APK
 
 on:
   push:
-    branches: [ "main", "master" ]
-  workflow_dispatch:   # lets you press "Run workflow" by hand
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get the code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      # Your repo has no gradlew, so we install Gradle ourselves (8.9 works with Android Gradle Plugin 8.5.2).
-      - name: Set up Gradle
+      # The project uses Android Gradle Plugin 8.6.1 and has no Gradle wrapper.
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: '8.9'
+
+      - name: Check project files
+        run: |
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
 
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle --no-daemon clean assembleDebug --stacktrace
 
-      - name: Name the APK
+      - name: Prepare APK artifact
         run: |
-          STAMP=$(date +%Y%m%d)
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk "out/Nemo_v1_7_${STAMP}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk out/Nemo-debug.apk
 
-      - name: Upload the APK
+      - name: Upload Nemo APK
         uses: actions/upload-artifact@v4
         with:
           name: Nemo-APK
-          path: out/*.apk
+          path: out/Nemo-debug.apk
           if-no-files-found: error
+          retention-days: 14
