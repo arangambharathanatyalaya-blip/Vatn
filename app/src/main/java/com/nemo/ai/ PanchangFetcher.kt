@@ -6,99 +6,192 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Retrieves real Panchang values for Chennai independently of Gemini.
- * Source: India API Panchang endpoint (Lahiri ayanamsa calculation).
- * This is an astronomical sidereal calculation, not a claim that it matches Vakya.
+ * Live Chennai Panchang retrieval.
+ *
+ * Data source: India API, GET /v1/panchang/{date}?pincode=600001&tz=Asia/Kolkata
+ * The API documents an astronomical sidereal calculation using Lahiri ayanamsa.
+ * This is NOT Vakya Panchangam. Do not describe these values as Vakya values.
+ *
+ * For today, the running tithi/nakshatra are selected at the current Chennai time.
+ * For another date, the running tithi/nakshatra are selected at local sunrise,
+ * which is the conventional day reference for a daily Panchang.
  */
 object PanchangFetcher {
     private const val BASE = "https://api.dharun.dev/v1/panchang/"
-    private val zone = TimeZone.getTimeZone("Asia/Kolkata")
+    private const val PINCODE = "600001"
+    private const val TIME_ZONE = "Asia/Kolkata"
+    private val zone = TimeZone.getTimeZone(TIME_ZONE)
+
+    private val otherCityPattern = Regex(
+        """\b(madurai|coimbatore|tiruchirappalli|trichy|salem|tirunelveli|erode|vellore|thanjavur|""" +
+            """bengaluru|bangalore|mumbai|delhi|new delhi|hyderabad|kochi|ernakulam|""" +
+            """thiruvananthapuram|trivandrum|puducherry|pondicherry|mysuru|mysore|""" +
+            """tiruppur|hosur|kanchipuram|chennai)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun fetch(question: String): String? {
         return try {
-            // This endpoint is currently configured for Chennai. Never label its values as another city.
-            val qLower = question.lowercase(Locale.ROOT)
-            if (Regex("\\b(madurai|coimbatore|tiruchirappalli|trichy|salem|tirunelveli|erode|vellore|thanjavur)\\b").containsMatchIn(qLower)) return null
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone }
-            val today = dateFormat.format(Date())
-            val explicitDate = Regex("\\b(20\\d{2}-\\d{2}-\\d{2})\\b").find(question)?.groupValues?.get(1)
-            val requested = if (explicitDate != null) explicitDate else {
-                val cal = Calendar.getInstance(zone)
-                if (Regex("\\b(tomorrow)\\b").containsMatchIn(qLower)) cal.add(Calendar.DAY_OF_MONTH, 1)
-                else if (Regex("\\b(yesterday)\\b").containsMatchIn(qLower)) cal.add(Calendar.DAY_OF_MONTH, -1)
-                dateFormat.format(cal.time)
-            }
-            val url = BASE + requested + "?pincode=600001&tz=" + URLEncoder.encode("Asia/Kolkata", "UTF-8")
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            val q = question.lowercase(Locale.ROOT)
+            val requested = requestedDate(question) ?: return null
+
+            // This build uses the Chennai pincode. Never label its result as another city.
+            val cityMention = otherCityPattern.find(q)?.value
+            if (cityMention != null && !cityMention.equals("chennai", true)) return null
+
+            val url = URL(
+                BASE + requested +
+                    "?pincode=" + PINCODE +
+                    "&tz=" + URLEncoder.encode(TIME_ZONE, "UTF-8")
+            )
+            val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 15000
+                connectTimeout = 12000
+                readTimeout = 18000
+                useCaches = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "Nemo-Android/1.0")
+                setRequestProperty("User-Agent", "Nemo-Android/1.1")
             }
+
             val raw: String
             try {
-                val code = connection.responseCode
-                raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                    ?.bufferedReader()?.use { it.readText() } ?: return null
-                if (code !in 200..299) return null
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return null
+                if (status !in 200..299) return null
             } finally {
                 connection.disconnect()
             }
 
             val root = JSONObject(raw)
             val data = root.optJSONObject("data") ?: return null
-            val tithi = data.optJSONArray("tithi") ?: JSONArray()
-            val nak = data.optJSONArray("nakshatra") ?: JSONArray()
-            if (tithi.length() == 0 || nak.length() == 0) return null
 
-            val anchor = if (requested == today) System.currentTimeMillis() else parseTime(requested + "T12:00:00+05:30")
-            val activeTithi = activeEntry(tithi, anchor) ?: return null
-            val activeNak = activeEntry(nak, anchor) ?: return null
-            val tamilMonth = data.optJSONObject("tamilMonth")
-            val weekday = data.optJSONObject("weekday")
-            val place = data.optJSONObject("place")?.optString("name", "Chennai") ?: "Chennai"
+            val tithis = data.optJSONArray("tithi") ?: JSONArray()
+            val nakshatras = data.optJSONArray("nakshatra") ?: JSONArray()
+            if (tithis.length() == 0 || nakshatras.length() == 0) return null
+
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = zone }
+            val today = dateFormat.format(Date())
+            val sunrise = data.optString("sunrise")
+            val anchor = if (requested == today) {
+                System.currentTimeMillis()
+            } else {
+                // A date-specific Panchang is referenced to local sunrise, not arbitrary noon.
+                parseTime(sunrise).takeIf { it > 0L }
+                    ?: parseTime(requested + "T06:00:00+05:30")
+            }
+
+            val activeTithi = activeEntry(tithis, anchor) ?: return null
+            val activeNak = activeEntry(nakshatras, anchor) ?: return null
+
+            val place = data.optJSONObject("place")?.optString("name").orEmpty().ifBlank { "Chennai" }
+            if (!place.equals("Chennai", true)) return null
 
             val out = StringBuilder()
-            out.append("# 🪔 Chennai Panchang — ").append(requested).append("\n")
-            if (weekday != null) out.append("• Day: ").append(weekday.optString("name")).append("\n")
-            out.append("• Thithi: ").append(name(activeTithi)).append(paksha(activeTithi))
-            if (activeTithi.optString("tamil").isNotBlank()) out.append(" (தமிழ்: ").append(activeTithi.optString("tamil")).append(")")
-            out.append(" — ").append(timeText(activeTithi.optString("end"))).append(" வரை\n")
-            out.append("• Nakshatra: ").append(name(activeNak))
-            if (activeNak.optString("tamil").isNotBlank()) out.append(" (தமிழ்: ").append(activeNak.optString("tamil")).append(")")
-            out.append(" — ").append(timeText(activeNak.optString("end"))).append(" வரை\n")
-            if (tamilMonth != null) {
-                out.append("• Tamil month: ").append(tamilMonth.optString("name"))
-                if (tamilMonth.optString("tamil").isNotBlank()) out.append(" (").append(tamilMonth.optString("tamil")).append(")")
-                if (tamilMonth.has("day")) out.append(" ").append(tamilMonth.optInt("day"))
-                out.append("\n")
+            out.append("🪔 CHENNAI PANCHANG — ").append(requested).append('\n')
+            appendObjectLine(out, "Day", data.optJSONObject("weekday"))
+            appendObjectLine(out, "Tamil date", data.optJSONObject("tamilMonth"), includeDay = true)
+            appendObjectLine(out, "Tamil year", data.optJSONObject("tamilYear"))
+            out.append('\n')
+
+            out.append("RUNNING AT ")
+                .append(if (requested == today) "CURRENT TIME" else "SUNRISE")
+                .append('\n')
+            out.append("• Thithi: ").append(displayName(activeTithi))
+                .append(paksha(activeTithi)).append('\n')
+            out.append("  Starts: ").append(timeText(activeTithi.optString("start"))).append('\n')
+            out.append("  Ends: ").append(timeText(activeTithi.optString("end"))).append('\n')
+            out.append("• Nakshatra: ").append(displayName(activeNak)).append('\n')
+            if (activeNak.has("pada")) out.append("  Pada: ").append(activeNak.optInt("pada")).append('\n')
+            out.append("  Starts: ").append(timeText(activeNak.optString("start"))).append('\n')
+            out.append("  Ends: ").append(timeText(activeNak.optString("end"))).append('\n')
+
+            appendActiveAndNext(out, "Yoga", data.optJSONArray("yoga"), anchor)
+            appendActiveAndNext(out, "Karana", data.optJSONArray("karana"), anchor)
+
+            out.append('\n')
+            appendTime(out, "Sunrise", data.optString("sunrise"))
+            appendTime(out, "Sunset", data.optString("sunset"))
+            appendTime(out, "Moonrise", data.optString("moonrise"))
+            appendTime(out, "Moonset", data.optString("moonset"))
+
+            appendWindow(out, "Rahu Kalam", data.optJSONObject("rahuKalam"))
+            appendWindow(out, "Yamagandam", data.optJSONObject("yamagandam"))
+            appendWindow(out, "Gulikai", data.optJSONObject("gulikaKalam"))
+            appendWindow(out, "Abhijit Muhurta", data.optJSONObject("abhijitMuhurta"))
+
+            appendObjectLine(out, "Sun sign", data.optJSONObject("sunSign"))
+            appendObjectLine(out, "Moon sign", data.optJSONObject("moonSign"))
+
+            val lunar = data.optJSONObject("lunarMonth")
+            if (lunar != null) {
+                val amanta = lunar.optString("amanta")
+                val purnimanta = lunar.optString("purnimanta")
+                if (amanta.isNotBlank() || purnimanta.isNotBlank()) {
+                    out.append("• Lunar month: ")
+                    if (amanta.isNotBlank()) out.append(amanta).append(" (Amanta)")
+                    if (purnimanta.isNotBlank()) {
+                        if (amanta.isNotBlank()) out.append(" / ")
+                        out.append(purnimanta).append(" (Purnimanta)")
+                    }
+                    if (lunar.optBoolean("adhika")) out.append(" — Adhika")
+                    out.append('\n')
+                }
             }
-            val nextTithi = nextEntry(tithi, activeTithi)
-            if (nextTithi != null) out.append("• Then: ").append(name(nextTithi)).append(" from ").append(timeText(nextTithi.optString("start"))).append("\n")
-            val nextNak = nextEntry(nak, activeNak)
-            if (nextNak != null) out.append("• Then Nakshatra: ").append(name(nextNak)).append(" from ").append(timeText(nextNak.optString("start"))).append("\n")
-            val rahu = data.optJSONObject("rahuKalam")
-            if (rahu != null) out.append("• Rahu Kalam: ").append(timeText(rahu.optString("start"))).append(" – ").append(timeText(rahu.optString("end"))).append("\n")
-            val yama = data.optJSONObject("yamagandam")
-            if (yama != null) out.append("• Yamagandam: ").append(timeText(yama.optString("start"))).append(" – ").append(timeText(yama.optString("end"))).append("\n")
-            val gulika = data.optJSONObject("gulikaKalam")
-            if (gulika != null) out.append("• Gulikai: ").append(timeText(gulika.optString("start"))).append(" – ").append(timeText(gulika.optString("end"))).append("\n")
-            out.append("• Location: ").append(place).append(", Tamil Nadu (IST)\n")
-            out.append("• Source: api.dharun.dev Panchang — Lahiri ayanamsa calculation. This may differ from Vakya Panchangam.")
-            // Reminders.kt reads this exact machine-readable line for Azhwar star reminders.
+
+            val ayanamsa = data.opt("ayanamsa")
+            if (ayanamsa is Number) {
+                out.append("• Ayanamsa: Lahiri (")
+                    .append(String.format(Locale.US, "%.6f°", ayanamsa.toDouble()))
+                    .append(")\n")
+            }
+
+            out.append("\nLocation: ").append(place).append(", Tamil Nadu (")
+                .append(TIME_ZONE).append(")\n")
+            out.append("Calculation/source: India API astronomical sidereal Panchang, Lahiri ayanamsa. ")
+            out.append("This is not Vakya Panchangam. Festival/vrat observance is not supplied by this endpoint.")
+
+            // Keep this exact machine-readable suffix: Reminders.kt reads it for Azhwar-star logic.
             out.append("\nNakshatra: ").append(activeNak.optString("name"))
-                .append(" | Tamil month: ").append(tamilMonth?.optString("name") ?: "")
+                .append(" | Tamil month: ")
+                .append(data.optJSONObject("tamilMonth")?.optString("name").orEmpty())
+
             out.toString()
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun requestedDate(question: String): String? {
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = zone
+            isLenient = false
+        }
+        val explicit = Regex("""\b(20\d{2}-\d{2}-\d{2})\b""")
+            .find(question)?.groupValues?.get(1)
+        if (explicit != null) {
+            return try {
+                format.parse(explicit)?.let { format.format(it) }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val cal = Calendar.getInstance(zone)
+        val q = question.lowercase(Locale.ROOT)
+        when {
+            Regex("""\btomorrow\b""").containsMatchIn(q) -> cal.add(Calendar.DAY_OF_MONTH, 1)
+            Regex("""\byesterday\b""").containsMatchIn(q) -> cal.add(Calendar.DAY_OF_MONTH, -1)
+            Regex("""\btoday\b|\bnow\b|\bcurrent\b""").containsMatchIn(q) -> Unit
+            else -> Unit
+        }
+        return format.format(cal.time)
     }
 
     private fun activeEntry(items: JSONArray, at: Long): JSONObject? {
@@ -111,31 +204,95 @@ object PanchangFetcher {
         return null
     }
 
-    private fun nextEntry(items: JSONArray, current: JSONObject): JSONObject? {
-        val end = current.optString("end")
-        for (i in 0 until items.length()) {
-            val item = items.optJSONObject(i) ?: continue
-            if (item !== current && item.optString("start") == end) return item
+    private fun appendActiveAndNext(
+        out: StringBuilder,
+        label: String,
+        items: JSONArray?,
+        at: Long
+    ) {
+        if (items == null || items.length() == 0) return
+        val current = activeEntry(items, at) ?: return
+        out.append("• ").append(label).append(": ").append(displayName(current))
+            .append(" until ").append(timeText(current.optString("end"))).append('\n')
+        val next = (0 until items.length())
+            .mapNotNull { items.optJSONObject(it) }
+            .firstOrNull { it.optString("start") == current.optString("end") }
+        if (next != null) {
+            out.append("  Next: ").append(displayName(next))
+                .append(" from ").append(timeText(next.optString("start"))).append('\n')
         }
-        return null
     }
 
-    private fun name(item: JSONObject): String = item.optString("name").ifBlank { "Not provided" }
-    private fun paksha(item: JSONObject): String = when (item.optString("paksha").lowercase(Locale.ROOT)) {
-        "shukla" -> " (Shukla / Valarpirai)"
-        "krishna" -> " (Krishna / Theipirai)"
+    private fun appendObjectLine(
+        out: StringBuilder,
+        label: String,
+        obj: JSONObject?,
+        includeDay: Boolean = false
+    ) {
+        if (obj == null) return
+        val name = obj.optString("name").ifBlank { obj.optString("tamil") }
+        if (name.isBlank()) return
+        out.append("• ").append(label).append(": ").append(name)
+        val tamil = obj.optString("tamil")
+        if (tamil.isNotBlank() && !name.contains(tamil)) out.append(" (").append(tamil).append(')')
+        if (includeDay && obj.has("day")) out.append(" ").append(obj.optInt("day"))
+        out.append('\n')
+    }
+
+    private fun appendTime(out: StringBuilder, label: String, value: String) {
+        if (value.isNotBlank()) out.append("• ").append(label).append(": ")
+            .append(timeText(value)).append('\n')
+    }
+
+    private fun appendWindow(out: StringBuilder, label: String, obj: JSONObject?) {
+        if (obj == null) return
+        val start = obj.optString("start")
+        val end = obj.optString("end")
+        if (start.isBlank() || end.isBlank()) return
+        out.append("• ").append(label).append(": ")
+            .append(timeText(start)).append(" – ").append(timeText(end)).append('\n')
+    }
+
+    private fun displayName(item: JSONObject): String {
+        val english = item.optString("name").ifBlank { "Not provided" }
+        val tamil = item.optString("tamil")
+        return if (tamil.isNotBlank()) "$english ($tamil)" else english
+    }
+
+    private fun paksha(item: JSONObject): String = when (
+        item.optString("paksha").lowercase(Locale.ROOT)
+    ) {
+        "shukla" -> " — Shukla Paksha (Valarpirai)"
+        "krishna" -> " — Krishna Paksha (Theipirai)"
         else -> ""
     }
 
-    private fun parseTime(value: String): Long = try {
-        if (value.isBlank()) 0L else SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).apply { timeZone = zone }.parse(value)?.time ?: 0L
-    } catch (_: Exception) { 0L }
+    private fun parseTime(value: String): Long {
+        if (value.isBlank()) return 0L
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mmXXX",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        )
+        for (pattern in patterns) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = zone
+                    isLenient = false
+                }
+                parser.parse(value)?.let { return it.time }
+            } catch (_: Exception) {
+                // Try the next supported ISO timestamp shape.
+            }
+        }
+        return 0L
+    }
 
     private fun timeText(value: String): String {
-        return try {
-            val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).apply { timeZone = zone }.parse(value)
-            if (date == null) "time unavailable"
-            else SimpleDateFormat("hh:mm a, dd MMM", Locale.ENGLISH).apply { timeZone = zone }.format(date)
-        } catch (_: Exception) { "time unavailable" }
+        val timestamp = parseTime(value)
+        if (timestamp <= 0L) return "time unavailable"
+        return SimpleDateFormat("hh:mm a, dd MMM", Locale.ENGLISH)
+            .apply { timeZone = zone }
+            .format(Date(timestamp))
     }
 }
