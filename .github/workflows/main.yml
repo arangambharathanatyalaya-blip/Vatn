@@ -49,20 +49,49 @@ jobs:
           from pathlib import Path
 
           p = Path("app/src/main/AndroidManifest.xml")
-          content = p.read_text(encoding="utf-8")
 
+          # Remove UTF-8 BOM and leading whitespace
+          content = p.read_text(
+              encoding="utf-8-sig"
+          ).lstrip()
+
+          # Check XML declaration
           if not content.startswith("<?xml"):
-              raise SystemExit("ERROR: XML declaration must be the first line.")
+              raise SystemExit(
+                  "ERROR: XML declaration is missing."
+              )
 
           if content.count("<?xml") != 1:
-              raise SystemExit("ERROR: Manifest must contain exactly one XML declaration.")
+              raise SystemExit(
+                  "ERROR: Multiple XML declarations found."
+              )
 
-          ET.fromstring(content)
-          print("AndroidManifest.xml is valid.")
+          # Validate XML structure
+          try:
+              ET.fromstring(content)
+          except ET.ParseError as e:
+              raise SystemExit(
+                  f"ERROR: Invalid AndroidManifest.xml: {e}"
+              )
+
+          # Save cleaned manifest
+          p.write_text(
+              content.rstrip() + "\n",
+              encoding="utf-8"
+          )
+
+          print("AndroidManifest.xml validated successfully.")
+
           PY
 
       - name: Build Nemo APK
-        run: gradle --no-daemon clean assembleDebug --stacktrace
+        run: |
+          gradle --no-daemon clean assembleDebug --stacktrace
+
+      - name: Verify APK
+        run: |
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          echo "Nemo APK generated successfully."
 
       - name: Prepare APK
         run: |
