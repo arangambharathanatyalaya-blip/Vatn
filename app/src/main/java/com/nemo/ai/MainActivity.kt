@@ -16,9 +16,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+
         try {
             Reminders.rearm(applicationContext)
-            // Fetch today's and upcoming classes immediately, not at tomorrow's sync.
             Reminders.refreshClassesNow(applicationContext)
         } catch (_: Exception) {}
 
@@ -58,14 +58,21 @@ class MainActivity : Activity() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.getString("apiKey", ""))
         }
+
         root.addView(key)
 
         key.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("apiKey", s.toString().trim()).apply()
             }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, n: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, before: Int, count: Int) {}
+
+            override fun beforeTextChanged(
+                s: CharSequence?, a: Int, c: Int, n: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, a: Int, before: Int, count: Int
+            ) {}
         })
 
         val key2 = EditText(this).apply {
@@ -74,14 +81,21 @@ class MainActivity : Activity() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.getString("geminiKey", ""))
         }
+
         root.addView(key2)
 
         key2.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("geminiKey", s.toString().trim()).apply()
             }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, n: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, before: Int, count: Int) {}
+
+            override fun beforeTextChanged(
+                s: CharSequence?, a: Int, c: Int, n: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, a: Int, before: Int, count: Int
+            ) {}
         })
 
         fun btn(title: String, action: () -> Unit) =
@@ -126,26 +140,41 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             root.addView(btn("Allow precise class reminders") {
                 try {
-                    val alarmManager = getSystemService(android.app.AlarmManager::class.java)
-                    if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
-                        startActivity(Intent(
-                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                            Uri.parse("package:$packageName")
-                        ))
+                    val alarmManager =
+                        getSystemService(android.app.AlarmManager::class.java)
+
+                    if (alarmManager != null &&
+                        !alarmManager.canScheduleExactAlarms()
+                    ) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
                     } else {
                         toast("Precise reminders are already allowed")
                     }
                 } catch (_: Exception) {
-                    toast("Open Settings > Apps > Special app access > Alarms & reminders > Nemo")
+                    toast(
+                        "Open Settings > Apps > Special app access > " +
+                            "Alarms & reminders > Nemo"
+                    )
                 }
             })
         }
 
         root.addView(btn("3. Start Nemo 🚀") {
+
             prefs.edit()
                 .putString("apiKey", key.text.toString().trim())
                 .putString("geminiKey", key2.text.toString().trim())
                 .apply()
+
+            // Refresh Vedantu classes after saving the API key.
+            if (Cfg.get(this, "classrem") != "off") {
+                Reminders.refreshClassesNow(applicationContext)
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                 !Settings.canDrawOverlays(this)
@@ -165,8 +194,12 @@ class MainActivity : Activity() {
                 }
 
                 moveTaskToBack(true)
+
             } catch (e: Exception) {
-                toast("Could not start Nemo: ${e.localizedMessage ?: "Check app setup"}")
+                toast(
+                    "Could not start Nemo: " +
+                        "${e.localizedMessage ?: "Check app setup"}"
+                )
             }
         })
 
@@ -191,18 +224,26 @@ class MainActivity : Activity() {
 
             Thread {
                 val result = try {
-                    Brain.ask(this, "Say hello in five words.", record = false)
+                    Brain.ask(
+                        this,
+                        "Say hello in five words.",
+                        record = false
+                    )
                 } catch (e: Exception) {
                     org.json.JSONObject().put(
                         "say",
-                        "Connection failed: ${e.localizedMessage ?: "Unknown error"}"
+                        "Connection failed: " +
+                            "${e.localizedMessage ?: "Unknown error"}"
                     )
                 }
 
                 runOnUiThread {
                     Toast.makeText(
                         this,
-                        result.optString("say", "No response received"),
+                        result.optString(
+                            "say",
+                            "No response received"
+                        ),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -211,18 +252,25 @@ class MainActivity : Activity() {
 
         root.addView(btn("Stop Nemo") {
             startService(
-                Intent(this, OverlayService::class.java).setAction("STOP")
+                Intent(this, OverlayService::class.java)
+                    .setAction("STOP")
             )
         })
 
-        // Android 13+ blocks all reminder notifications until this permission is granted.
-        // Ask once on first launch; the settings button above remains available if declined.
+        // Android 13+ notification permission.
         if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED &&
             !prefs.getBoolean("notification_prompted", false)
         ) {
-            prefs.edit().putBoolean("notification_prompted", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+            prefs.edit()
+                .putBoolean("notification_prompted", true)
+                .apply()
+
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                2
+            )
         }
     }
 
@@ -230,6 +278,3 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
-
-
-
