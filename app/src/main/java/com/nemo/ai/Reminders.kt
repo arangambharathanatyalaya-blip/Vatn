@@ -270,12 +270,17 @@ object Reminders {
 
     // ---------------------------------------------------------------- the daily job (background thread)
 
-    private const val BRIEF_PROMPT = "Prepare my MORNING BRIEF for today from the data you were given (it has three sections). " +
-        "Reply in short plain lines: no table, no markdown symbols such as # or **, at most 11 lines, in this order. " +
+    private const val BRIEF_PROMPT = "Prepare my MORNING BRIEF for today from the data you were given. " +
+        "Keep the existing morning Preview format and preserve all its existing sections and information. " +
+        "Reply in short plain lines: no table, no markdown symbols such as # or **, at most 18 lines, in this order. " +
         "Line 1: a warm greeting with the weekday and date. " +
-        "Then the line 'Classes today:' followed by each class that is dated today on its own line as time - subject - topic (if there is none, say there are no classes today; if the section says NOT AVAILABLE, say Vedantu could not be read and why). " +
+        "Then the line 'Classes today:' followed by each class dated today on its own line as time - subject - topic (if there is none, say there are no classes today; if the section says NOT AVAILABLE, say Vedantu could not be read and why). " +
         "Then the line 'Panchang:' with today's tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) times for Chennai. " +
-        "Then the line 'CBSE / NTA:' with up to 3 new items, one line each, or 'No new notices'. Never invent anything that is not in the data."
+        "Then the line 'CBSE / NTA:' with up to 3 new items, one line each, or 'No new notices'. " +
+        "Finally add exactly one new section named 'Vedantu schedule:' using only the supplied Vedantu timetable text. " +
+        "List all identifiable upcoming Vedantu live classes for today and tomorrow as date - time - subject - topic, one class per line. " +
+        "Do not invent or guess dates, times, subjects, topics, teachers or class links. If the timetable data says NOT AVAILABLE, write 'Vedantu timetable unavailable' and include the supplied reason. If the timetable loaded but contains no upcoming classes for today or tomorrow, write 'No upcoming Vedantu classes found'. " +
+        "Do not remove, rename, reorder or rewrite the existing Preview sections; only append the Vedantu schedule section."
 
     fun runWork(c: Context, mode: String) {
         val p = Cfg.p(c)
