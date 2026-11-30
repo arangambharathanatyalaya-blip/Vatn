@@ -1,7 +1,7 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permissions -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -13,17 +13,12 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
-    <uses-permission
-        android:name="android.permission.SCHEDULE_EXACT_ALARM"
-        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <queries>
-        <!-- Keep speech-recognition service visibility. -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-
-        <!-- Allow Nemo to discover apps that expose a launcher icon. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -34,7 +29,6 @@
         android:label="Nemo"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
-        <!-- Main application screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -44,35 +38,29 @@
             </intent-filter>
         </activity>
 
-        <!-- Quick chat -->
         <activity
             android:name=".QuickActivity"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
-        <!-- PDF generator -->
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
 
-        <!-- Vedantu login -->
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
 
-        <!-- Photo picker -->
         <activity
             android:name=".PhotoPickerActivity"
             android:exported="false"
             android:excludeFromRecents="true" />
 
-        <!-- Alarm receiver -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
 
-        <!-- Restart reminders after device reboot -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -84,22 +72,23 @@
 
         <!-- Topic task reminders -->
         <receiver
-            android:name=".TaskReminderReceiver"
-            android:exported="false" />
+            android:name=".TaskAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nemo.ai.TASK_REMINDER" />
+            </intent-filter>
+        </receiver>
 
-        <!-- Daily brief service -->
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Floating Nemo assistant -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Accessibility service -->
         <service
             android:name=".NemoAccess"
             android:exported="false"
@@ -116,5 +105,4 @@
         </service>
 
     </application>
-
 </manifest>
