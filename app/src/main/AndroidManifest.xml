@@ -1,4 +1,3 @@
-
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -91,8 +90,8 @@
 
         <service
             android:name=".NemoAccess"
-            android:exported="false"
-            android:label="Nemo screen reader"
+            android:exported="true"
+            android:label="Nemo device control"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
 
             <intent-filter>
