@@ -30,57 +30,54 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-          cache: gradle
 
-      - name: Check required project files
+      - name: Check project files
         run: |
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/java/com/nemo/ai/brain.kt
-          test -f app/src/main/java/com/nemo/ai/MainActivity.kt
           test -f app/src/main/assets/bubble.html
 
-      - name: Validate Android Manifest
+          test -f app/src/main/java/com/nemo/ai/Reminders.kt
+          test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
+          test -f app/src/main/java/com/nemo/ai/brain.kt
+          test -f app/src/main/java/com/nemo/ai/MainActivity.kt
+          test -f app/src/main/java/com/nemo/ai/OverlayService.kt
+          test -f app/src/main/java/com/nemo/ai/NemoAccess.kt
+          test -f app/src/main/java/com/nemo/ai/DeviceControl.kt
+          test -f app/src/main/java/com/nemo/ai/VedantuClassParser.kt
+
+          echo "All required files found."
+
+      - name: Validate XML files
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          p = Path("app/src/main/AndroidManifest.xml")
+          files = [
+              Path("app/src/main/AndroidManifest.xml"),
+              Path("app/src/main/res/xml/nemo_access.xml"),
+              Path("app/src/main/res/values/nemo_strings.xml"),
+          ]
 
-          # Remove UTF-8 BOM and leading whitespace
-          content = p.read_text(
-              encoding="utf-8-sig"
-          ).lstrip()
+          for p in files:
+              if not p.exists():
+                  raise SystemExit(f"Missing file: {p}")
 
-          # Check XML declaration
-          if not content.startswith("<?xml"):
-              raise SystemExit(
-                  "ERROR: XML declaration is missing."
-              )
+              content = p.read_text(
+                  encoding="utf-8-sig"
+              ).lstrip()
 
-          if content.count("<?xml") != 1:
-              raise SystemExit(
-                  "ERROR: Multiple XML declarations found."
-              )
+              try:
+                  ET.fromstring(content)
+              except ET.ParseError as e:
+                  raise SystemExit(
+                      f"Invalid XML in {p}: {e}"
+                  )
 
-          # Validate XML structure
-          try:
-              ET.fromstring(content)
-          except ET.ParseError as e:
-              raise SystemExit(
-                  f"ERROR: Invalid AndroidManifest.xml: {e}"
-              )
-
-          # Save cleaned manifest
-          p.write_text(
-              content.rstrip() + "\n",
-              encoding="utf-8"
-          )
-
-          print("AndroidManifest.xml validated successfully.")
+              print(f"Validated: {p}")
 
           PY
 
@@ -90,13 +87,20 @@ jobs:
 
       - name: Verify APK
         run: |
-          test -f app/build/outputs/apk/debug/app-debug.apk
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "Nemo APK was not generated."
+            exit 1
+          fi
+
           echo "Nemo APK generated successfully."
 
       - name: Prepare APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/Nemo-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk \
+             out/Nemo-debug.apk
 
       - name: Upload Nemo APK
         uses: actions/upload-artifact@v4
