@@ -531,29 +531,70 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
         return sb.toString().take(450)
     }
 
-    /** One plain AI call without persona or history, for background jobs. Blocking. Returns null if it fails. */
+    /** Last background-AI failure, retained so reminder notifications can explain the real cause. */
+    @Volatile var lastLlmError: String = ""
+        private set
+
+    /** Plain AI call for background jobs. Retries supported Gemini models and preserves API diagnostics. */
     fun llm(ctx: Context, system: String, user: String, maxTokens: Int = 1200): String? {
         val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
-        if (key.isEmpty()) return null
-        return try {
-            val claude = key.startsWith("sk-ant")
-            val res = if (claude) {
+        lastLlmError = ""
+        if (key.isEmpty()) {
+            lastLlmError = "No AI API key is saved in Nemo."
+            return null
+        }
+        val claude = key.startsWith("sk-ant")
+        try {
+            if (claude) {
                 val body = JSONObject().put("model", MODEL).put("max_tokens", maxTokens).put("system", system)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
-                http("https://api.anthropic.com/v1/messages", mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), 60000)
-            } else {
+                val res = http("https://api.anthropic.com/v1/messages",
+                    mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), 60000)
+                if (res.first !in 200..299) {
+                    lastLlmError = "Anthropic API HTTP ${res.first}: ${errMsg(res.second).ifBlank { res.second.take(220) }}"
+                    return null
+                }
+                val text = claudeText(JSONObject(res.second), LinkedHashSet()).trim()
+                if (text.isBlank()) lastLlmError = "Anthropic returned an empty response."
+                return text.ifBlank { null }
+            }
+
+            var lastStatus = 0
+            var lastBody = ""
+            // Model availability differs by API key/project; try the stable Flash aliases in sequence.
+            for (model in listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash")) {
                 val body = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", part(system)))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(user))))
                     .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", maxTokens + 2000))
-                http("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent", mapOf("x-goog-api-key" to key), body.toString(), 60000)
-            }
-            if (res.first !in 200..299) null
-            else {
+                val res = try {
+                    http("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
+                        mapOf("x-goog-api-key" to key), body.toString(), 60000)
+                } catch (e: Exception) {
+                    lastLlmError = "Network error (${e.javaClass.simpleName}): ${e.message.orEmpty().take(160)}"
+                    continue
+                }
+                lastStatus = res.first
+                lastBody = res.second
+                if (res.first !in 200..299) {
+                    // Do not keep retrying when the key itself is rejected or quota is exhausted.
+                    if (res.first == 401 || res.first == 403 || res.first == 429) break
+                    continue
+                }
                 val j = JSONObject(res.second)
-                if (claude) claudeText(j, LinkedHashSet()) else geminiText(j)
+                val text = try { geminiText(j).trim() } catch (_: Exception) { "" }
+                if (text.isNotBlank()) return text
+                lastLlmError = "Gemini returned no text (finish reason: ${j.optJSONArray("candidates")?.optJSONObject(0)?.optString("finishReason") ?: "unknown"})."
             }
-        } catch (e: Exception) { null }
+            if (lastLlmError.isBlank()) {
+                val detail = try { errMsg(lastBody) } catch (_: Exception) { "" }
+                lastLlmError = "Gemini API HTTP $lastStatus: ${detail.ifBlank { lastBody.take(220) }}"
+            }
+            return null
+        } catch (e: Exception) {
+            lastLlmError = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(180)}"
+            return null
+        }
     }
 
     /** Picks (up to 3) Vedantu pages worth opening to answer [question]. Blocking: call on a background thread. */
