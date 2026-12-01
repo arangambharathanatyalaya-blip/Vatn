@@ -113,11 +113,16 @@ object Reminders {
     private fun setAt(c: Context, at: Long, pi: PendingIntent) {
         val a = alarmMgr(c)
         try {
-            val exact = Build.VERSION.SDK_INT < 31 || a.canScheduleExactAlarms()
-            if (exact) a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-            else a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            // Class reminders must be exact: an inexact fallback can arrive late.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !a.canScheduleExactAlarms()) {
+                android.util.Log.e("NemoReminders", "Exact-alarm access is not granted; exact reminder was NOT scheduled")
+                return
+            }
+            a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         } catch (e: SecurityException) {
-            try { a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Exception) {}
+            android.util.Log.e("NemoReminders", "Exact alarm was rejected by Android", e)
+        } catch (e: Exception) {
+            android.util.Log.e("NemoReminders", "Could not schedule exact reminder", e)
         }
     }
 
