@@ -499,8 +499,9 @@ object Reminders {
             "Current India date/time: " + Brain.nowText() +
                 "\n\nVEDANTU TIMETABLE PAGE TEXT:\n" + schedule.take(10000), 1600)
         if (out.isNullOrBlank()) {
+            val detail = Brain.lastLlmError.ifBlank { "The AI service returned no usable response." }
             notify(c, 4004, "⚠️ Could not process Vedantu timetable",
-                "Nemo loaded the timetable but its AI request failed. Check your API key and internet connection, then refresh reminders. Existing alarms were kept.", null)
+                ("Nemo loaded the timetable, but AI processing failed. " + detail + " Existing class alarms were kept. Check the API key/quota or internet connection, then refresh reminders.").take(950), null)
             return
         }
 
