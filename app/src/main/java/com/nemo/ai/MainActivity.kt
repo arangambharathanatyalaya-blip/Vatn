@@ -143,23 +143,20 @@ class MainActivity : Activity() {
                     val alarmManager =
                         getSystemService(android.app.AlarmManager::class.java)
 
-                    if (alarmManager != null &&
-                        !alarmManager.canScheduleExactAlarms()
-                    ) {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                    } else {
+                    if (alarmManager == null) {
+                        toast("Alarm service is unavailable on this device")
+                    } else if (alarmManager.canScheduleExactAlarms()) {
                         toast("Precise reminders are already allowed")
+                    } else {
+                        val request = Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(request)
                     }
-                } catch (_: Exception) {
-                    toast(
-                        "Open Settings > Apps > Special app access > " +
-                            "Alarms & reminders > Nemo"
-                    )
+                } catch (e: Exception) {
+                    android.util.Log.e("Nemo", "Could not open exact-alarm permission", e)
+                    toast("Could not open alarm permission. Open Settings > Apps > Special access > Alarms and reminders.")
                 }
             })
         }
