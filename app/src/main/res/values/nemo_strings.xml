@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="nemo_a11y_desc">Lets Nemo read your screen (text and a screenshot) only when you ask, for example "Nemo, solve this".</string>
+    <string name="nemo_a11y_desc">Lets Nemo read the active screen and perform actions you explicitly request, such as scrolling, tapping labelled controls, typing into fields, and navigating. Actions are performed only after your command.</string>
 </resources>
