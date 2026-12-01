@@ -1111,6 +1111,13 @@ class OverlayService : Service() {
 
         val trimmed = text.trim()
 
+        // Device navigation and interaction commands are handled locally, without an AI round trip.
+        DeviceControl.handle(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message))
+            speak(message)
+            return
+        }
+
         // Open installed apps directly for typed and recognized voice commands.
         // Normal chat continues through the existing handlers below.
         AppLauncher.handleCommand(this, trimmed)?.let { message ->
