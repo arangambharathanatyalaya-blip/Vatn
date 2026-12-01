@@ -480,78 +480,27 @@ object Reminders {
     // ---- 3. class reminders (15 minutes before)
 
     private fun syncClasses(c: Context, schedule: String) {
-        // Do not silently fail: this diagnostic is important because a failed parse
-        // must never erase alarms that were successfully created earlier.
-        val key = Cfg.p(c).getString("apiKey", "")?.trim().orEmpty()
-        if (key.isBlank()) {
-            notify(c, 4004, "⚠️ Class reminders need an AI key",
-                "Add your Gemini or Claude API key in Nemo, then choose Refresh reminders. Your existing class alarms have been kept.", null)
+        // Parse timetable locally: class reminders must not depend on Gemini quota.
+        val parsed = VedantuClassParser.parse(schedule)
+        if (parsed.isEmpty()) {
+            notify(c, 4004, "⚠️ Vedantu timetable needs checking",
+                "Nemo loaded the timetable but could not find clearly dated upcoming class rows. Existing reminders were kept. Please check that the timetable shows dates, start times and class details, then refresh.", null)
             return
-        }
-
-        val sys = "You extract real classes from the supplied Vedantu timetable. " +
-            "Return ONLY valid JSON, with no markdown or explanation: {\"classes\":[{\"title\":\"Subject - topic\",\"start\":\"yyyy-MM-dd'T'HH:mm\"}]}. " +
-            "Use Asia/Kolkata (India) local time and 24-hour format. Use the supplied current date/time to resolve relative dates. " +
-            "Include only actual scheduled live classes with a clearly identifiable start date and time in the next 48 hours. " +
-            "Do not treat durations, recording upload times, deadlines, or past sessions as class start times. " +
-            "If no upcoming live class is explicitly shown, return {\"classes\":[]}. Never invent a date or time."
-        val out = Brain.llm(c, sys,
-            "Current India date/time: " + Brain.nowText() +
-                "\n\nVEDANTU TIMETABLE PAGE TEXT:\n" + schedule.take(10000), 1600)
-        if (out.isNullOrBlank()) {
-            val detail = Brain.lastLlmError.ifBlank { "The AI service returned no usable response." }
-            notify(c, 4004, "⚠️ Could not process Vedantu timetable",
-                ("Nemo loaded the timetable, but AI processing failed. " + detail + " Existing class alarms were kept. Check the API key/quota or internet connection, then refresh reminders.").take(950), null)
-            return
-        }
-
-        // Accept plain JSON or JSON wrapped in a code fence / explanatory text.
-        val jsonStart = out.indexOf('{')
-        val jsonEnd = out.lastIndexOf('}')
-        val jsonText = if (jsonStart >= 0 && jsonEnd >= jsonStart) out.substring(jsonStart, jsonEnd + 1) else ""
-        val arr = try {
-            if (jsonText.isBlank()) null else JSONObject(jsonText).optJSONArray("classes")
-        } catch (_: Exception) { null }
-        if (arr == null) {
-            notify(c, 4004, "⚠️ Timetable format not recognised",
-                "Nemo could not identify the class dates and times. Your previous reminders were kept. Please refresh again after checking the Vedantu schedule.", null)
-            return
-        }
-
-        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.ENGLISH).apply {
-            isLenient = false
-            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
         }
         val tf = SimpleDateFormat("h:mm a", Locale.ENGLISH).apply {
             timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
         }
         val now = System.currentTimeMillis()
-        val list = ArrayList<Alarm>()
-        val seen = HashSet<Long>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val rawStart = o.optString("start").trim()
-            val start = try { f.parse(rawStart)?.time ?: continue } catch (_: Exception) { continue }
-            if (start <= now || start > now + 49 * 3_600_000L || !seen.add(start)) continue
-
-            // If Nemo syncs less than 15 minutes before class, notify promptly
-            // instead of scheduling an alarm in the past.
-            val planned = start - 15 * 60_000L
+        val list = parsed.map { item ->
+            val planned = item.startMillis - 15 * 60_000L
             val at = if (planned > now) planned else now + 5_000L
             val title = if (planned > now) "⏰ Class in 15 min" else "⏰ Class starting soon"
-            val subject = o.optString("title").trim().ifBlank { "Vedantu class" }
-            list.add(Alarm(at, title, subject + "\nStarts at " + tf.format(Date(start)), ClassSchedule.URL))
+            Alarm(at, title, item.title + "\nStarts at " + tf.format(Date(item.startMillis)), ClassSchedule.URL)
         }
-
-        // A syntactically valid response is authoritative, including an empty list.
-        // A failed/malformed response above deliberately leaves existing alarms alone.
+        // Replace stored alarms only after at least one valid class was extracted.
         setAlarms(c, "cls_alarms", RC_CLASS, list)
-        val message = if (list.isEmpty()) {
-            "Nemo checked the Vedantu timetable but found no upcoming live classes in the next 48 hours."
-        } else {
-            "${list.size} class reminder(s) scheduled. Nemo will notify you 15 minutes before each class."
-        }
-        notify(c, 4004, "✅ Vedantu reminders updated", message, null)
+        notify(c, 4004, "✅ Vedantu reminders updated",
+            "${list.size} class reminder(s) scheduled. Nemo will notify you 15 minutes before each class.", null)
     }
 
     // ---- 4. festival and Ekadashi reminders (evening before, correct observed day)
