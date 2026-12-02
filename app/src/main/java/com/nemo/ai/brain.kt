@@ -714,7 +714,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
         val screen = image != null || !screenText.isNullOrBlank()
 
         // Panchang values are fetched directly, so this feature does not require a Gemini key.
-        if (!screen && isPanchang(text)) {
+        if (!screen && classData.isBlank() && isPanchang(text)) {
             val livePanchang = PanchangFetcher.fetch(text)
             if (!livePanchang.isNullOrBlank()) {
                 if (record) addHist(ctx, text, livePanchang)
