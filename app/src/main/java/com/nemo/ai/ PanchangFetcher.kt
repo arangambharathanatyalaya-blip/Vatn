@@ -37,14 +37,18 @@ object PanchangFetcher {
     )
 
     fun fetch(question: String): String? {
+        val q = question.lowercase(Locale.ROOT)
+        val cityMention = otherCityPattern.find(q)?.value
+        if (cityMention != null && !cityMention.equals("chennai", true)) return null
+        val requested = requestedDate(question) ?: return null
+        return fetchDate(requested)
+    }
+
+    /** Fetch exactly the supplied Chennai civil date (yyyy-MM-dd). */
+    fun fetchDate(requested: String): String? {
+        if (!Regex("\\A20\\d{2}-\\d{2}-\\d{2}\\z").matches(requested)) return null
         return try {
-            val q = question.lowercase(Locale.ROOT)
-            val requested = requestedDate(question) ?: return null
-
-            // This build uses the Chennai pincode. Never label its result as another city.
-            val cityMention = otherCityPattern.find(q)?.value
-            if (cityMention != null && !cityMention.equals("chennai", true)) return null
-
+            // This build uses the Chennai pincode and this exact supplied date.
             val url = URL(
                 BASE + requested +
                     "?pincode=" + PINCODE +
@@ -71,6 +75,9 @@ object PanchangFetcher {
 
             val root = JSONObject(raw)
             val data = root.optJSONObject("data") ?: return null
+
+            // Reject a response for any date other than the one explicitly requested.
+            if (data.optString("date") != requested) return null
 
             val tithis = data.optJSONArray("tithi") ?: JSONArray()
             val nakshatras = data.optJSONArray("nakshatra") ?: JSONArray()
