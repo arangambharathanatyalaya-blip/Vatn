@@ -221,8 +221,14 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
     }
 
     /** Exact current date and time from the tablet's clock. */
-    fun nowText(): String = java.time.ZonedDateTime.now()
-        .format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, h:mm a (zzzz)", java.util.Locale.ENGLISH))
+    fun nowText(): String = java.time.ZonedDateTime.now(
+        java.time.ZoneId.of("Asia/Kolkata")
+    ).format(
+        java.time.format.DateTimeFormatter.ofPattern(
+            "EEEE, d MMMM yyyy, h:mm a (zzzz)",
+            java.util.Locale.ENGLISH
+        )
+    )
 
     // ---------- what needs live search ----------
     private val EXAM = Regex("\\b(jee|nta|neet|cuet|josaa|jossa|csab|iit|iits|nit|nits|cbse|ugc net|board exams?)\\b")
@@ -636,9 +642,13 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
 
     private fun errMsg(raw: String): String = try { JSONObject(raw).getJSONObject("error").getString("message") } catch (e: Exception) { "" }
 
-    private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean): Pair<Int, String> {
+    private fun callClaude(key: String, model: String, system: String, text: String, img: Bitmap?, search: Boolean, includeHistory: Boolean): Pair<Int, String> {
         val msgs = JSONArray()
-        hist.takeLast(6).forEach { (r, c) -> msgs.put(JSONObject().put("role", r).put("content", c)) }
+        if (includeHistory) {
+            hist.takeLast(6).forEach { (r, c) ->
+                msgs.put(JSONObject().put("role", r).put("content", c))
+            }
+        }
         val content: Any = if (img != null) JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", b64(img))))
             .put(JSONObject().put("type", "text").put("text", text))
@@ -650,9 +660,9 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
             mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), if (search) 90000 else 60000)
     }
 
-    private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean): Pair<Int, String> {
+    private fun callGemini(key: String, model: String, system: String, text: String, img: Bitmap?, lowThinking: Boolean, includeHistory: Boolean): Pair<Int, String> {
         val contents = JSONArray()
-        hist.takeLast(6).forEach { (r, c) ->
+        if (includeHistory) hist.takeLast(6).forEach { (r, c) ->
             contents.put(JSONObject().put("role", if (r == "user") "user" else "model").put("parts", part(c)))
         }
         val parts = JSONArray().put(JSONObject().put("text", text))
@@ -697,7 +707,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
      *  A key starting with "sk-ant" uses Claude; any other key is treated as a free Google Gemini key.
      *  image / screenText: what Nemo saw on your screen (optional).
      *  record = false for the "Test my key" button so it does not pollute the memory. */
-    fun ask(ctx: Context, text: String, image: Bitmap? = null, screenText: String? = null, record: Boolean = true): JSONObject {
+    fun ask(ctx: Context, text: String, image: Bitmap? = null, screenText: String? = null, record: Boolean = true, includeHistory: Boolean = true): JSONObject {
         val key = Cfg.p(ctx).getString("apiKey", "")!!.trim()
         load(ctx)
         appCtx = ctx.applicationContext
@@ -721,7 +731,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
         val search = !screen && classData.isBlank() && (isNews(text) || noticeData.isNotBlank() || isPanchang(text))
         if (!claude && search) askGrounded(key, text, ctx, record)?.let { return it }
 
-        val divya = isDivya(text) || hist.takeLast(2).any { isDivya(it.second) }
+        val divya = isDivya(text) || (includeHistory && hist.takeLast(2).any { isDivya(it.second) })
         val diagramMode = !screen && wantsDiagram(text) && !wantsPicture(text)
         val system = sys(ctx, search) +
             (if (divya) "\n" + DIVYA_PROMPT else "") +
@@ -745,9 +755,9 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
         var fails = 0
         for (m in models) {
             var res: Pair<Int, String> = try {
-                if (claude) callClaude(key, m, system, q, image, search)
+                if (claude) callClaude(key, m, system, q, image, search, includeHistory)
                 else {
-                    callGemini(key, m, system, q, image, !smart)
+                    callGemini(key, m, system, q, image, !smart, includeHistory)
                 }
             } catch (e: Exception) {
                 lastErr = e.javaClass.simpleName; code = 0; fails++
@@ -755,7 +765,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
             }
             // Web search not enabled for this Claude account? Try again without it.
             if (claude && search && res.first !in 200..299) {
-                res = try { callClaude(key, m, sys(ctx, false), q, image, false) } catch (e: Exception) { res }
+                res = try { callClaude(key, m, sys(ctx, false), q, image, false, includeHistory) } catch (e: Exception) { res }
             }
             code = res.first
             if (code in 200..299) {
