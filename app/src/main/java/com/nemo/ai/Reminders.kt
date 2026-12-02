@@ -289,7 +289,7 @@ object Reminders {
         "Reply in short plain lines: no table, no markdown symbols such as # or **, at most 18 lines, in this order. " +
         "Line 1: a warm greeting with the weekday and date. " +
         "Then the line 'Classes today:' followed by each class dated today on its own line as time - subject - topic (if there is none, say there are no classes today; if the section says NOT AVAILABLE, say Vedantu could not be read and why). " +
-        "Then the line 'Panchang:' with today's tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) times for Chennai. " +
+        "Then the line 'Panchang:' using ONLY the supplied Chennai Panchang data for {BRIEF_DATE}. If it says NOT AVAILABLE, say the Panchang data is unavailable; never guess or substitute tomorrow's details. " +
         "Then the line 'CBSE / NTA:' with up to 3 new items, one line each, or 'No new notices'. " +
         "Finally add exactly one new section named 'Vedantu schedule:' using only the supplied Vedantu timetable text. " +
         "List all identifiable upcoming Vedantu live classes for today and tomorrow as date - time - subject - topic, one class per line. " +
@@ -394,8 +394,10 @@ object Reminders {
         val briefWeekday = chennaiDate(briefNow, "EEEE")
         val briefIsoDate = chennaiDate(briefNow, "yyyy-MM-dd")
         val alvarAsk = if (on(c, "alvarrem")) " End your answer with exactly one line in this format for $briefDate: Nakshatra: <today's nakshatra> | Tamil month: <today's Tamil month>." else ""
-        val pan = Brain.ask(c, "For Chennai, Tamil Nadu, give the tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) timings specifically for $briefWeekday, $briefDate ($briefIsoDate). This is the brief date; do not return tomorrow's Panchang." + alvarAsk, record = false, includeHistory = false)
-        val panText = if (pan.optBoolean("err", false)) "NOT AVAILABLE" else plain(pan)
+        // Fetch Panchang directly for the exact same Chennai date used in the greeting.
+        // Never let an AI/search fallback substitute the following day's Panchang.
+        val panText = PanchangFetcher.fetchDate(briefIsoDate)
+            ?: "NOT AVAILABLE: Chennai Panchang data for $briefIsoDate could not be verified. No other date has been substituted."
         val (nak, tamilMonth) = parseStar(panText)
         val alvarLine = if (on(c, "alvarrem")) azhwarStarLines(nak, tamilMonth) else null
         val news = try { Notices.fetch("latest CBSE NTA notices") } catch (e: Exception) { "" }
