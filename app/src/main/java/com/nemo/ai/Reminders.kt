@@ -49,11 +49,11 @@ object Reminders {
     private const val DAY = 86_400_000L
     private val I = RegexOption.IGNORE_CASE
 
-    // Use Chennai's calendar date consistently, even if the tablet timezone differs.
+    // Use Chennai/India civil date for every daily brief decision and date label.
     private val CHENNAI_TZ = java.util.TimeZone.getTimeZone("Asia/Kolkata")
-
-    private fun chennaiDate(ms: Long, pattern: String): String =
-        SimpleDateFormat(pattern, Locale.ENGLISH).apply { timeZone = CHENNAI_TZ }.format(Date(ms))
+    private fun chennaiDate(timeMillis: Long, pattern: String): String =
+        SimpleDateFormat(pattern, Locale.ENGLISH).apply { timeZone = CHENNAI_TZ }
+            .format(Date(timeMillis))
 
     /** Each Azhwar's star (nakshatra) comes round every Tamil month. When the Tamil month is also his or her own month it is the Thirunakshatram. */
     private const val ALVAR_STARS = "Poigai Azhwar - Thiruvonam (Aippasi); Bhoothath Azhwar - Avittam (Aippasi); Pey Azhwar - Sadayam (Aippasi); " +
@@ -281,7 +281,10 @@ object Reminders {
 
     // ---------------------------------------------------------------- the daily job (background thread)
 
-    private const val BRIEF_PROMPT = "Prepare my MORNING BRIEF for the exact Chennai calendar date explicitly supplied in the data. The supplied date is authoritative: do not use an assumed current date and do not shift the brief to tomorrow. " +
+    private const val BRIEF_PROMPT = "Prepare my MORNING BRIEF for the exact Chennai calendar date {BRIEF_DATE}, {BRIEF_WEEKDAY}, using the data supplied below. " +
+        "This date is authoritative. Every use of today, today's, or current day means {BRIEF_DATE} ({BRIEF_WEEKDAY}) in Chennai, India. " +
+        "Do not move the brief forward by one day, do not use tomorrow's date, and do not write tomorrow's weekday in the greeting. " +
+        "The first line MUST show exactly {BRIEF_WEEKDAY}, {BRIEF_DATE}. All date-dependent sections in the main brief must describe {BRIEF_DATE}, not the following day. " +
         "Keep the existing morning Preview format and preserve all its existing sections and information. " +
         "Reply in short plain lines: no table, no markdown symbols such as # or **, at most 18 lines, in this order. " +
         "Line 1: a warm greeting with the weekday and date. " +
@@ -386,11 +389,12 @@ object Reminders {
     // ---- 1. morning brief
 
     private fun postBrief(c: Context, schedule: String, note: String) {
-        val now = System.currentTimeMillis()
-        val todayIso = chennaiDate(now, "yyyy-MM-dd")
-        val todayLabel = chennaiDate(now, "EEEE, d MMMM yyyy")
-        val alvarAsk = if (on(c, "alvarrem")) " End your answer with exactly one line in this format: Nakshatra: <today's nakshatra> | Tamil month: <today's Tamil month>." else ""
-        val pan = Brain.ask(c, "For Chennai, Tamil Nadu, give the tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) timings for $todayLabel ($todayIso). Do not give tomorrow's panchang." + alvarAsk, record = false)
+        val briefNow = System.currentTimeMillis()
+        val briefDate = chennaiDate(briefNow, "d MMMM yyyy")
+        val briefWeekday = chennaiDate(briefNow, "EEEE")
+        val briefIsoDate = chennaiDate(briefNow, "yyyy-MM-dd")
+        val alvarAsk = if (on(c, "alvarrem")) " End your answer with exactly one line in this format for $briefDate: Nakshatra: <today's nakshatra> | Tamil month: <today's Tamil month>." else ""
+        val pan = Brain.ask(c, "For Chennai, Tamil Nadu, give the tithi, nakshatra, any festival or Ekadashi or vrat, and the Rahu Kalam and Yamagandam (Yamakandam) timings specifically for $briefWeekday, $briefDate ($briefIsoDate). This is the brief date; do not return tomorrow's Panchang." + alvarAsk, record = false)
         val panText = if (pan.optBoolean("err", false)) "NOT AVAILABLE" else plain(pan)
         val (nak, tamilMonth) = parseStar(panText)
         val alvarLine = if (on(c, "alvarrem")) azhwarStarLines(nak, tamilMonth) else null
@@ -399,16 +403,19 @@ object Reminders {
 
         val data = StringBuilder()
         data.append("== AUTHORITATIVE BRIEF DATE ==\n")
-        data.append("Today in Chennai, India is $todayLabel ($todayIso). This brief is for THIS DATE ONLY. Do not substitute tomorrow's date.\n\n")
+        data.append("Chennai, India date: $briefIsoDate ($briefWeekday, $briefDate). This entire morning brief is for this date only.\n\n")
         data.append("== TODAY'S CLASSES (Vedantu schedule page text) ==\n")
         data.append(if (schedule.isNotBlank()) schedule.take(5500) else "NOT AVAILABLE: $note").append("\n\n")
         data.append("== PANCHANG for today in Chennai (searched just now) ==\n").append(panText.take(1500)).append("\n\n")
         data.append("== NEW CBSE / NTA ITEMS since the last brief ==\n").append(if (fresh.isNotBlank()) fresh.take(2500) else "none").append("\n")
 
         Brain.classData = data.toString()
-        val o = try { Brain.ask(c, BRIEF_PROMPT, record = false) } finally { Brain.classData = "" }
+        val datedPrompt = BRIEF_PROMPT
+            .replace("{BRIEF_DATE}", briefDate)
+            .replace("{BRIEF_WEEKDAY}", briefWeekday)
+        val o = try { Brain.ask(c, datedPrompt, record = false) } finally { Brain.classData = "" }
 
-        val title = "☀️ Good morning · " + chennaiDate(now, "EEE d MMM")
+        val title = "☀️ Good morning · " + chennaiDate(briefNow, "EEE d MMM")
         if (o.optBoolean("err", false)) {
             notify(c, 4001, "Nemo could not prepare your brief", plain(o).take(200), null)
             return
@@ -421,7 +428,7 @@ object Reminders {
         storeForTap(c, "brief", title, body)
         notify(c, 4001, title, body, showPi(c, "brief"))
         if (news.isNotBlank()) markSeen(c, keys)
-        Cfg.p(c).edit().putString("brief_last", todayIso.replace("-", "")).apply()
+        Cfg.p(c).edit().putString("brief_last", chennaiDate(briefNow, "yyyyMMdd")).apply()
     }
 
     // ---- 2. Tiruppavai (Margazhi)
