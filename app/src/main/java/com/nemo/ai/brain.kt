@@ -720,6 +720,8 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
                 if (record) addHist(ctx, text, livePanchang)
                 return JSONObject().put("say", livePanchang).put("doc", livePanchang)
             }
+            // Do not fall through to AI/web search for date-sensitive Panchang facts.
+            return err("🙏 Chennai Panchang data for the requested date could not be verified. Nemo has not substituted another day's details. Please try again later.")
         }
         if (key.isEmpty()) {
             if (isPanchang(text)) return err("🙏 I couldn't retrieve the live Chennai Panchang right now. Please check the internet connection and try again. I won't guess the Thithi or Nakshatra.")
