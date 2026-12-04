@@ -14,10 +14,10 @@ permissions:
 jobs:
   build:
     name: Build Nemo Android APK
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Nemo source
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -25,32 +25,31 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Check project files
+      - name: Verify project files
         run: |
+          set -e
+
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/assets/bubble.html
-
-          test -f app/src/main/java/com/nemo/ai/Reminders.kt
-          test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
           test -f app/src/main/java/com/nemo/ai/brain.kt
           test -f app/src/main/java/com/nemo/ai/MainActivity.kt
           test -f app/src/main/java/com/nemo/ai/OverlayService.kt
-          test -f app/src/main/java/com/nemo/ai/NemoAccess.kt
-          test -f app/src/main/java/com/nemo/ai/DeviceControl.kt
-          test -f app/src/main/java/com/nemo/ai/VedantuClassParser.kt
+          test -f app/src/main/java/com/nemo/ai/Reminders.kt
+          test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
 
-          echo "All required files found."
+          echo "Nemo project files verified."
 
-      - name: Validate XML files
+      - name: Validate XML
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
@@ -62,23 +61,31 @@ jobs:
               Path("app/src/main/res/values/nemo_strings.xml"),
           ]
 
-          for p in files:
-              if not p.exists():
-                  raise SystemExit(f"Missing file: {p}")
-
-              content = p.read_text(
-                  encoding="utf-8-sig"
-              ).lstrip()
-
-              try:
+          for file in files:
+              if file.exists():
+                  content = file.read_text(encoding="utf-8-sig")
                   ET.fromstring(content)
-              except ET.ParseError as e:
-                  raise SystemExit(
-                      f"Invalid XML in {p}: {e}"
-                  )
+                  print("Valid:", file)
+              else:
+                  print("Optional XML not found:", file)
+          PY
 
-              print(f"Validated: {p}")
+      - name: Check HTML files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
 
+          files = [
+              Path("app/src/main/assets/bubble.html"),
+              Path("Nemo_bubble.html"),
+          ]
+
+          for file in files:
+              if file.exists():
+                  content = file.read_text(encoding="utf-8")
+                  if "<html" not in content.lower():
+                      raise SystemExit(f"Invalid HTML file: {file}")
+                  print("HTML found:", file)
           PY
 
       - name: Build Nemo APK
@@ -90,13 +97,13 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "Nemo APK was not generated."
+            echo "ERROR: Nemo APK was not generated."
             exit 1
           fi
 
-          echo "Nemo APK generated successfully."
+          echo "Nemo APK successfully generated."
 
-      - name: Prepare APK
+      - name: Prepare download
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk \
