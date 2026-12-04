@@ -569,7 +569,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
             var lastStatus = 0
             var lastBody = ""
             // Model availability differs by API key/project; try the stable Flash aliases in sequence.
-            for (model in listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash")) {
+            for (model in listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite")) {
                 val body = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", part(system)))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part(user))))
@@ -883,7 +883,7 @@ Use the topic and constraints from this request: $request
                     .put("systemInstruction", JSONObject().put("parts", part(rules)))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part("Create the complete $count-slide deck now. One response only."))))
                     .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 65536))
-                val res = http("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                val res = http("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
                     mapOf("x-goog-api-key" to key), body.toString(), 240000)
                 if (res.first !in 200..299) return err("HTML deck request failed (HTTP ${res.first}): ${errMsg(res.second).take(180)}")
                 val candidate = JSONObject(res.second).optJSONArray("candidates")?.optJSONObject(0)
