@@ -704,6 +704,21 @@ class OverlayService : Service() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun openHtml(uri: String) {
+            h.post {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(android.net.Uri.parse(uri), "text/html")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    toast("HTML deck saved in Downloads/Nemo. Open it with Chrome or another browser.")
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1277,6 +1292,49 @@ class OverlayService : Service() {
         } catch (_: Exception) { toast("I couldn't open that photo. Please select it again.") }
     }
 
+    /** Saves a complete standalone HTML presentation in Downloads/Nemo. */
+    private fun saveHtmlDeck(o: JSONObject): Boolean {
+        val html = o.optString("htmlDeck")
+        if (html.isBlank()) return true
+        if (Build.VERSION.SDK_INT < 29) {
+            o.remove("htmlDeck")
+            o.put("err", true)
+            o.put("say", "This HTML download feature needs Android 10 or newer.")
+            return false
+        }
+        return try {
+            val title = o.optString("deckTitle", "Nemo-Slides")
+                .replace(Regex("[^A-Za-z0-9 _-]"), "")
+                .trim().replace(Regex("\\s+"), "-").take(55).ifBlank { "Nemo-Slides" }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "Nemo-$title-${System.currentTimeMillis()}.html")
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Nemo")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create download file")
+            val written = contentResolver.openOutputStream(uri)?.use { it.write(html.toByteArray(Charsets.UTF_8)); true } ?: false
+            if (!written) {
+                contentResolver.delete(uri, null, null)
+                throw IllegalStateException("Could not write HTML file")
+            }
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            contentResolver.update(uri, done, null, null)
+            o.put("htmlUri", uri.toString())
+            o.remove("htmlDeck")
+            lastUri = uri
+            lastMime = "text/html"
+            h.post { toast("Saved your HTML presentation in Downloads/Nemo 📄") }
+            true
+        } catch (e: Exception) {
+            o.remove("htmlDeck")
+            o.put("err", true)
+            o.put("say", "The presentation was generated, but Android could not save the HTML file: ${e.message.orEmpty().take(120)}")
+            false
+        }
+    }
+
     private fun runAsk(text: String, img: Bitmap?, scr: String?) {
         busy = true
         setState(2)
@@ -1284,6 +1342,7 @@ class OverlayService : Service() {
 
         Thread {
             val o = Brain.ask(this@OverlayService, text, img, scr)
+            if (o.has("htmlDeck")) saveHtmlDeck(o)
 
             if (!o.optBoolean("err", false)) {
                 try {
