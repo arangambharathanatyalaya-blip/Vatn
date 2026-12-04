@@ -851,6 +851,7 @@ const el=id=>document.getElementById(id);
 function draw(){const s=slides[index]||{};el('section').textContent=s.section||'NEMO PRESENTATION';el('title').textContent=s.title||('Slide '+(index+1));el('content').textContent=s.content||'';el('formula').textContent=s.formula||'';el('formula').hidden=!s.formula;el('question').textContent=s.question?'Practice: '+s.question:'';el('question').hidden=!s.question;el('answer').textContent=s.answer?'Answer: '+s.answer:'';el('answer').hidden=!s.answer||!answerShown;el('solution').hidden=!s.answer;el('solution').textContent=answerShown?'Hide answer':'Show answer';el('count').textContent=(index+1)+' / '+slides.length;el('progress').value=(index+1)/slides.length*100;el('prev').disabled=index===0;el('next').disabled=index===slides.length-1}
 el('prev').onclick=()=>{index=Math.max(0,index-1);answerShown=false;draw()};el('next').onclick=()=>{index=Math.min(slides.length-1,index+1);answerShown=false;draw()};el('solution').onclick=()=>{answerShown=!answerShown;draw()};el('full').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()};document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')el('next').click();if(e.key==='ArrowLeft')el('prev').click()});draw();
 </script></body></html>"""
+    }
 
     private fun createSlideDeck(ctx: Context, request: String, key: String): JSONObject {
         val countMatch = Regex("""\b(2\d\d|3[0-4]\d|350)\b""").find(request)
