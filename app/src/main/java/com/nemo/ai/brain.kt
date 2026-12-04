@@ -728,6 +728,7 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
             if (isPanchang(text)) return err("🙏 I couldn't retrieve the live Chennai Panchang right now. Please check the internet connection and try again. I won't guess the Thithi or Nakshatra.")
             return err("Vats, please add your free Gemini key in the Nemo app first. 🔑")
         }
+        if (!screen && wantsSlideDeck(text)) return createSlideDeck(ctx, text, key)
         if (!screen && wantsPicture(text)) return draw(ctx, text, key)
 
         val claude = key.startsWith("sk-ant")
@@ -798,6 +799,123 @@ Include table/svg/model3d only when it genuinely helps. If the user explicitly r
             code == 429 -> "Too many questions too fast, vats 😅 Please wait a minute and ask again."
             else -> "Sorry vats, error $code. ${lastMsg.take(180)}"
         })
+    }
+
+
+    // ---------- ONE-REQUEST HTML SLIDE DECK GENERATOR ----------
+    private val SLIDE_DECK_REQUEST = Regex(
+        """\b(create|make|generate|build|prepare)\b.{0,70}\b(slides?|slide deck|presentation|ppt|html deck)\b|\b(200|two hundred|250|300|350)\s*[- ]?\s*(slides?|slide deck)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun wantsSlideDeck(text: String): Boolean =
+        SLIDE_DECK_REQUEST.containsMatchIn(text) &&
+            Regex("""\b(html|slides?|slide deck|presentation)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
+    private fun slideHtml(title: String, slides: JSONArray): String {
+        val data = slides.toString()
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        val safeTitle = JSONObject.quote(title)
+        return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")}</title>
+<style>
+:root{--bg:#06161a;--panel:#0a2a31;--coral:#ff8a5c;--mint:#46d9a8;--muted:#9bb8b8;--pink:#ff4d8d;--ink:#f4fbfa}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font-family:Poppins,Inter,system-ui,Arial,sans-serif;background:linear-gradient(135deg,#0a2a31,#06161a 70%);min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 4vw;border-bottom:1px solid #9bb8b833;color:var(--muted);font-size:13px}
+header b{color:var(--coral);letter-spacing:.08em}.wrap{max-width:1100px;margin:3vh auto;padding:0 22px}
+.slide{min-height:68vh;background:linear-gradient(145deg,#10343a,#092127);border:1px solid #9bb8b844;border-radius:24px;padding:clamp(24px,5vw,64px);box-shadow:0 24px 80px #0006;display:flex;flex-direction:column;justify-content:center}
+.kicker{color:var(--mint);font-size:13px;font-weight:700;letter-spacing:.15em;text-transform:uppercase}
+h1{font-size:clamp(28px,5vw,54px);line-height:1.12;margin:18px 0 24px;color:#fff}
+.content{font-size:clamp(16px,2vw,21px);line-height:1.65;white-space:pre-wrap;color:#dcebea}
+.formula{margin-top:24px;padding:16px 20px;border-left:4px solid var(--coral);background:#06161a99;border-radius:8px;color:#ffd0bd;font-size:18px;white-space:pre-wrap}
+.question{margin-top:22px;color:#ffb5d0;white-space:pre-wrap}.answer{margin-top:10px;color:var(--mint);white-space:pre-wrap}
+.controls{display:flex;align-items:center;gap:12px;justify-content:center;padding:22px;flex-wrap:wrap}
+button{border:1px solid #9bb8b866;background:#0a2a31;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;cursor:pointer}
+button.primary{background:var(--coral);color:#1b1715;border:0}button:hover{filter:brightness(1.13)}
+#count{color:var(--muted);min-width:90px;text-align:center}progress{width:min(380px,80vw);accent-color:var(--mint);height:7px}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:10px}
+@media print{body{background:#fff;color:#111}.slide{min-height:0;page-break-after:always;background:#fff;color:#111;box-shadow:none;border:1px solid #ccc}h1,.content{color:#111}.controls{display:none}}
+</style></head><body>
+<header><b>NEMO · STUDY DECK</b><span>Presented by R. Vatsaalyan</span></header>
+<main class="wrap"><section class="slide" aria-live="polite">
+<div class="kicker" id="section"></div><h1 id="title"></h1><div class="content" id="content"></div>
+<div class="formula" id="formula" hidden></div><div class="question" id="question" hidden></div><div class="answer" id="answer" hidden></div>
+</section><div class="controls"><button id="prev">← Previous</button><span id="count"></span><button class="primary" id="next">Next →</button><button id="solution">Show answer</button><button id="full">Fullscreen</button></div><div style="text-align:center"><progress id="progress" max="100" value="0"></progress></div></main>
+<footer>Use ← and → keys to navigate · One standalone HTML file</footer>
+<script>
+const deckTitle=$safeTitle;const slides=$data;let index=0,answerShown=false;
+const el=id=>document.getElementById(id);
+function draw(){const s=slides[index]||{};el('section').textContent=s.section||'NEMO PRESENTATION';el('title').textContent=s.title||('Slide '+(index+1));el('content').textContent=s.content||'';el('formula').textContent=s.formula||'';el('formula').hidden=!s.formula;el('question').textContent=s.question?'Practice: '+s.question:'';el('question').hidden=!s.question;el('answer').textContent=s.answer?'Answer: '+s.answer:'';el('answer').hidden=!s.answer||!answerShown;el('solution').hidden=!s.answer;el('solution').textContent=answerShown?'Hide answer':'Show answer';el('count').textContent=(index+1)+' / '+slides.length;el('progress').value=(index+1)/slides.length*100;el('prev').disabled=index===0;el('next').disabled=index===slides.length-1}
+el('prev').onclick=()=>{index=Math.max(0,index-1);answerShown=false;draw()};el('next').onclick=()=>{index=Math.min(slides.length-1,index+1);answerShown=false;draw()};el('solution').onclick=()=>{answerShown=!answerShown;draw()};el('full').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()};document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')el('next').click();if(e.key==='ArrowLeft')el('prev').click()});draw();
+</script></body></html>"""
+
+    private fun createSlideDeck(ctx: Context, request: String, key: String): JSONObject {
+        val countMatch = Regex("""\b(2\d\d|3[0-4]\d|350)\b""").find(request)
+        val count = countMatch?.value?.toIntOrNull()?.coerceIn(200, 350) ?: 200
+        val title = request.replace(Regex("""(?i)^(?:hey\s+)?nemo[, ]*"""), "").trim()
+            .ifBlank { "JEE and CBSE Presentation" }.take(120)
+        val rules = """
+You are a rigorous educational presentation author. Generate EXACTLY $count distinct, useful slides in ONE response.
+Return ONLY valid JSON: {"title":"...","slides":[{"section":"...","title":"...","content":"...","formula":"...","question":"...","answer":"..."}]}.
+Every slide must be substantive and non-repetitive. Build a coherent teaching sequence: foundations, definitions, intuition, detailed concepts, derivations, worked examples, diagrams described in words where useful, applications, common mistakes, CBSE-style checks, JEE Main/Advanced-level problems, and answers. Match the requested topic and level.
+Each slide: content about 35-65 words, formula concise or empty, question and answer concise or empty. Do not use markdown tables. Use plain text and Unicode symbols. Keep JSON valid; escape newlines. Do not add commentary or markdown fences. There must be exactly $count slides; never stop early.
+Use the topic and constraints from this request: $request
+"""
+        val claude = key.startsWith("sk-ant")
+        val response: String
+        try {
+            if (claude) {
+                val body = JSONObject()
+                    .put("model", MODEL)
+                    .put("max_tokens", 8192)
+                    .put("system", rules)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Create the complete $count-slide deck now. One response only.")))
+                val res = http("https://api.anthropic.com/v1/messages",
+                    mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body.toString(), 180000)
+                if (res.first !in 200..299) return err("HTML deck request failed (HTTP ${res.first}): ${errMsg(res.second).take(180)}")
+                response = claudeText(JSONObject(res.second), LinkedHashSet())
+            } else {
+                val body = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", part(rules)))
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", part("Create the complete $count-slide deck now. One response only."))))
+                    .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 65536))
+                val res = http("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                    mapOf("x-goog-api-key" to key), body.toString(), 240000)
+                if (res.first !in 200..299) return err("HTML deck request failed (HTTP ${res.first}): ${errMsg(res.second).take(180)}")
+                val candidate = JSONObject(res.second).optJSONArray("candidates")?.optJSONObject(0)
+                    ?: return err("The AI did not return a complete slide deck. Please try again.")
+                val finish = candidate.optString("finishReason")
+                val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+                    ?: return err("The AI returned no slide content.")
+                response = buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }
+                if (finish == "MAX_TOKENS") return err("The model reached its one-response output limit before finishing all $count slides. A complete deck was not saved. Try a shorter topic scope or a model with a larger output limit.")
+            }
+        } catch (e: Exception) {
+            return err("Could not generate the one-shot HTML deck: ${e.message.orEmpty().take(140)}")
+        }
+        val jsonText = response.substring(response.indexOf('{').coerceAtLeast(0), response.lastIndexOf('}') + 1)
+        val obj = try { JSONObject(jsonText) } catch (_: Exception) {
+            return err("The AI response was incomplete or invalid JSON. No partial HTML was saved; please retry.")
+        }
+        val slides = obj.optJSONArray("slides") ?: return err("The AI did not provide a slides array.")
+        if (slides.length() != count) return err("The AI returned ${slides.length()} of the required $count slides. No incomplete file was saved. This model may not fit the full deck in one response.")
+        val deckName = obj.optString("title").ifBlank { title }
+        val html = slideHtml(deckName, slides)
+        if (recordDeckHistory(ctx, request, count)) { /* history marker only */ }
+        return JSONObject()
+            .put("say", "✅ Your complete $count-slide HTML presentation is ready. Tap **Download HTML** to save one standalone file in Downloads/Nemo.")
+            .put("doc", "Complete $count-slide HTML presentation: $deckName")
+            .put("htmlDeck", html)
+            .put("deckTitle", deckName)
+            .put("deckCount", count)
+    }
+
+    private fun recordDeckHistory(ctx: Context, request: String, count: Int): Boolean {
+        addHist(ctx, request, "Generated a $count-slide standalone HTML deck.")
+        return true
     }
 
     /** "Draw a picture of ..." : uses Google's Gemini image model. Claude cannot make pictures,
