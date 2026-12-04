@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html>
 <head>
@@ -72,7 +73,6 @@ function add(t,c){
  e.textContent=t;
  card.appendChild(e);
 }
-// Neat text: "# Title", "• bullet" lines and **bold**, built safely (no innerHTML).
 function inl(e,l){
  l.split('**').forEach((s,i)=>{
   if(!s)return;
@@ -91,14 +91,19 @@ function rich(t){
  });
  card.appendChild(d);
 }
-// Buttons under an answer: PDF / Picture / Share (or Open / Share for a painted picture).
 function acts(o){
- if(o.chat||o.pdfUri)return;
+ if(o.chat||o.pdfUri||o.htmlUri)return;
  const r=document.createElement('div');r.className='acts';
  const b=(t,f)=>{const x=document.createElement('button');x.className='chip';x.textContent=t;x.onclick=f;r.appendChild(x)};
  if(o.image){b('🖼️ Open',()=>Android.openLast());b('📤 Share',()=>Android.share())}
  else if(String(o.say||'').length>60){b('📄 PDF',()=>Android.pdf());b('🖼️ Picture',()=>Android.pic());b('📤 Share',()=>Android.share())}
  if(r.children.length)card.appendChild(r);
+}
+function addHtmlButton(uri){
+ const b=document.createElement('button');
+ b.className='chip';b.textContent='📥 Open downloaded HTML deck';
+ b.onclick=()=>{if(window.Android&&Android.openHtml)Android.openHtml(uri)};
+ card.appendChild(b);
 }
 function addPdfButton(uri){
  const b=document.createElement('button');
@@ -270,10 +275,8 @@ function show(q,o){
  if(q)add('“'+q+'”','q');
  if(o.image){const im=document.createElement('img');im.className='pic';im.onload=rs;im.src='data:'+(o.mime||'image/jpeg')+';base64,'+o.image;blk(im)}
  rich(o.say||'');
-
- // New feature: show a PDF button only when the Android code supplies a URI.
  if(o.pdfUri)addPdfButton(o.pdfUri);
-
+ if(o.htmlUri)addHtmlButton(o.htmlUri);
  const t=o.table;
  if(t&&Array.isArray(t.headers)&&Array.isArray(t.rows)){
   const tb=document.createElement('table');
