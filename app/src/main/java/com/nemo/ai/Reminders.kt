@@ -441,30 +441,65 @@ object Reminders {
     // ---- 2. Tiruppavai (Margazhi)
 
     private fun margazhiStart(c: Context, year: Int): Long? {
+        // The verified 2026 Margazhi start is fixed to 16 December.
+        // Check this BEFORE reading the saved preference so an older incorrect
+        // AI-generated date cannot shift the Pasuram number for this year.
+        val startDate = if (year == 2026) "2026-12-16" else null
         val p = Cfg.p(c)
-        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
-        p.getString("marg_$year", null)?.let { s -> try { return f.parse(s)!!.time } catch (_: Exception) {} }
-        val o = Brain.ask(c, "On which date in December $year does the Tamil month Margazhi begin (the first day of Margazhi, Dhanu Sankranti) as per the Tamil Nadu panchang? Reply with the date in yyyy-MM-dd format.", record = false)
-        val failed = o.optBoolean("err", false)
-        val m = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(o.optString("say"))
-        val ok = !failed && m != null && m.groupValues[1].toInt() == year && m.groupValues[2] == "12" && m.groupValues[3].toInt() in 14..18
-        val s = if (ok) m!!.value else "$year-12-16"
-        if (ok) p.edit().putString("marg_$year", s).apply()
-        return try { f.parse(s)!!.time } catch (e: Exception) { null }
+        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+            timeZone = CHENNAI_TZ
+            isLenient = false
+        }
+
+        if (startDate != null) {
+            p.edit().putString("marg_$year", startDate).apply()
+            return try { f.parse(startDate)?.time } catch (_: Exception) { null }
+        }
+
+        p.getString("marg_$year", null)?.let { saved ->
+            try { return f.parse(saved)?.time } catch (_: Exception) { }
+        }
+
+        val answer = Brain.ask(
+            c,
+            "On which date in December $year does the Tamil month Margazhi begin (the first day of Margazhi, Dhanu Sankranti) as per the Tamil Nadu panchang? Reply with the date in yyyy-MM-dd format.",
+            record = false
+        )
+        val failed = answer.optBoolean("err", false)
+        val match = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(answer.optString("say"))
+        val valid = !failed && match != null &&
+            match.groupValues[1].toInt() == year &&
+            match.groupValues[2] == "12" &&
+            match.groupValues[3].toInt() in 14..18
+        val date = if (valid) match!!.value else "$year-12-16"
+        if (valid) p.edit().putString("marg_$year", date).apply()
+        return try { f.parse(date)?.time } catch (_: Exception) { null }
     }
 
-    /** 1..30 while Margazhi is running, else 0. */
+    /** 1..30 while Margazhi is running, else 0, using Chennai's civil date. */
     private fun tiruppavaiDay(c: Context): Int {
-        val cal = Calendar.getInstance()
-        val y = cal.get(Calendar.YEAR)
-        val year = when (cal.get(Calendar.MONTH)) {
+        val today = Calendar.getInstance(CHENNAI_TZ).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val y = today.get(Calendar.YEAR)
+        val year = when (today.get(Calendar.MONTH)) {
             Calendar.DECEMBER -> y
             Calendar.JANUARY -> y - 1
             else -> return 0
         }
-        val start = margazhiStart(c, year) ?: return 0
-        val d = TimeUnit.MILLISECONDS.toDays(midnight(System.currentTimeMillis()) - midnight(start)).toInt() + 1
-        return if (d in 1..30) d else 0
+        val startMillis = margazhiStart(c, year) ?: return 0
+        val start = Calendar.getInstance(CHENNAI_TZ).apply {
+            timeInMillis = startMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val days = TimeUnit.MILLISECONDS.toDays(today.timeInMillis - start.timeInMillis).toInt() + 1
+        return if (days in 1..30) days else 0
     }
 
     private fun postTiruppavai(c: Context, manual: Boolean) {
