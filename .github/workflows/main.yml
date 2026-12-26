@@ -35,7 +35,6 @@ jobs:
       - name: Verify project files
         run: |
           set -e
-
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
@@ -46,7 +45,6 @@ jobs:
           test -f app/src/main/java/com/nemo/ai/OverlayService.kt
           test -f app/src/main/java/com/nemo/ai/Reminders.kt
           test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
-
           echo "Nemo project files verified."
 
       - name: Validate XML
@@ -63,11 +61,24 @@ jobs:
 
           for file in files:
               if file.exists():
-                  content = file.read_text(encoding="utf-8-sig")
-                  ET.fromstring(content)
-                  print("Valid:", file)
+                  content = file.read_bytes()
+
+                  # Remove BOM and whitespace before XML declaration
+                  content = content.lstrip(
+                      b"\xef\xbb\xbf \t\r\n"
+                  )
+
+                  try:
+                      ET.fromstring(content)
+                      print("Valid XML:", file)
+                  except ET.ParseError as error:
+                      raise SystemExit(
+                          f"XML error in {file}: {error}"
+                      )
               else:
                   print("Optional XML not found:", file)
+
+          print("All XML validation completed.")
           PY
 
       - name: Check HTML files
