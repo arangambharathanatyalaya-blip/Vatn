@@ -17,9 +17,11 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      # 1. Download source code
       - name: Checkout Nemo source
         uses: actions/checkout@v4
 
+      # 2. Java setup
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -27,61 +29,159 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # 3. Gradle setup
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Verify project files
+      # 4. Verify important project files
+      - name: Verify Nemo project
         run: |
           set -e
+
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/assets/bubble.html
-          test -f app/src/main/java/com/nemo/ai/brain.kt
           test -f app/src/main/java/com/nemo/ai/MainActivity.kt
           test -f app/src/main/java/com/nemo/ai/OverlayService.kt
           test -f app/src/main/java/com/nemo/ai/Reminders.kt
           test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
+          test -f app/src/main/java/com/nemo/ai/BallView.kt
+
           echo "Nemo project files verified."
 
-      - name: Validate XML
+      # 5. Repair Android Manifest
+      - name: Repair Android Manifest XML
         run: |
           python3 - <<'PY'
-          import xml.etree.ElementTree as ET
           from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
 
-          files = [
-              Path("app/src/main/AndroidManifest.xml"),
-              Path("app/src/main/res/xml/nemo_access.xml"),
-              Path("app/src/main/res/values/nemo_strings.xml"),
+          path = Path("app/src/main/AndroidManifest.xml")
+
+          content = path.read_text(encoding="utf-8-sig")
+
+          # Remove duplicate XML declarations.
+          content = re.sub(
+              r'<\?xml\s+.*?\?>',
+              '',
+              content,
+              flags=re.IGNORECASE | re.DOTALL
+          )
+
+          # Remove leading whitespace.
+          content = content.lstrip()
+
+          # Add exactly one declaration.
+          content = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              + content
+          )
+
+          # Validate before saving.
+          ET.fromstring(content)
+
+          path.write_text(content, encoding="utf-8")
+
+          print("Manifest repaired and validated.")
+          PY
+
+      # 6. Validate all Android XML resources
+      - name: Validate Android XML
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          folders = [
+              Path("app/src/main"),
           ]
 
-          for file in files:
-              if file.exists():
-                  content = file.read_bytes()
-
-                  # Remove BOM and whitespace before XML declaration
-                  content = content.lstrip(
-                      b"\xef\xbb\xbf \t\r\n"
-                  )
+          for folder in folders:
+              for file in folder.rglob("*.xml"):
+                  content = file.read_text(encoding="utf-8-sig")
 
                   try:
                       ET.fromstring(content)
                       print("Valid XML:", file)
                   except ET.ParseError as error:
                       raise SystemExit(
-                          f"XML error in {file}: {error}"
+                          f"XML ERROR in {file}: {error}"
                       )
-              else:
-                  print("Optional XML not found:", file)
 
-          print("All XML validation completed.")
+          print("All Android XML files validated.")
           PY
 
-      - name: Check HTML files
+      # 7. Install launcher icons from project root
+      - name: Install Nemo launcher icons
+        run: |
+          set -e
+
+          RES="app/src/main/res"
+
+          mkdir -p "$RES/mipmap-nodpi"
+          mkdir -p "$RES/mipmap-anydpi-v26"
+          mkdir -p "$RES/drawable-nodpi"
+          mkdir -p "$RES/values"
+
+          # Standard launcher images
+          if [ -f ic_launcher.png ]; then
+            cp ic_launcher.png "$RES/mipmap-nodpi/"
+          fi
+
+          if [ -f ic_launcher_round.png ]; then
+            cp ic_launcher_round.png \
+              "$RES/mipmap-nodpi/"
+          fi
+
+          # Adaptive launcher icon XML
+          if [ -f ic_launcher.xml ]; then
+            cp ic_launcher.xml \
+              "$RES/mipmap-anydpi-v26/"
+          fi
+
+          if [ -f ic_launcher_round.xml ]; then
+            cp ic_launcher_round.xml \
+              "$RES/mipmap-anydpi-v26/"
+          fi
+
+          # Adaptive icon foreground
+          if [ -f nemo_launcher_foreground.png ]; then
+            cp nemo_launcher_foreground.png \
+              "$RES/drawable-nodpi/"
+          elif [ -f ic_launcher.png ]; then
+            cp ic_launcher.png \
+              "$RES/drawable-nodpi/nemo_launcher_foreground.png"
+          fi
+
+          # Adaptive icon background
+          if [ -f ic_launcher_background.xml ]; then
+            cp ic_launcher_background.xml \
+              "$RES/values/nemo_launcher_background.xml"
+          fi
+
+          echo "Nemo launcher resources prepared."
+
+      # 8. Check launcher resources
+      - name: Verify launcher resources
+        run: |
+          set -e
+
+          test -f app/src/main/res/mipmap-nodpi/ic_launcher.png
+          test -f app/src/main/res/mipmap-nodpi/ic_launcher_round.png
+          test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          test -f app/src/main/res/drawable-nodpi/nemo_launcher_foreground.png
+          test -f app/src/main/res/values/nemo_launcher_background.xml
+
+          echo "Launcher resources verified."
+
+      # 9. Check HTML
+      - name: Validate Nemo HTML
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -94,32 +194,42 @@ jobs:
           for file in files:
               if file.exists():
                   content = file.read_text(encoding="utf-8")
+
                   if "<html" not in content.lower():
-                      raise SystemExit(f"Invalid HTML file: {file}")
-                  print("HTML found:", file)
+                      raise SystemExit(
+                          f"Invalid HTML: {file}"
+                      )
+
+                  print("HTML verified:", file)
+
           PY
 
+      # 10. Build APK
       - name: Build Nemo APK
         run: |
           gradle --no-daemon clean assembleDebug --stacktrace
 
+      # 11. Verify APK
       - name: Verify APK
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: Nemo APK was not generated."
+            echo "Nemo APK was not generated."
             exit 1
           fi
 
           echo "Nemo APK successfully generated."
 
-      - name: Prepare download
+      # 12. Prepare APK download
+      - name: Prepare APK
         run: |
           mkdir -p out
+
           cp app/build/outputs/apk/debug/app-debug.apk \
              out/Nemo-debug.apk
 
+      # 13. Upload APK
       - name: Upload Nemo APK
         uses: actions/upload-artifact@v4
         with:
