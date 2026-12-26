@@ -2,6 +2,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Permissions -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -14,81 +15,98 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
+    <!-- App visibility queries -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
+    <!-- Application -->
     <application
         android:label="Nemo"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- Main Activity -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <!-- Quick Chat -->
         <activity
             android:name=".QuickActivity"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- PDF Generator -->
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
 
+        <!-- Vedantu Login -->
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
 
+        <!-- Photo Picker -->
         <activity
             android:name=".PhotoPickerActivity"
             android:exported="false"
             android:excludeFromRecents="true" />
 
+        <!-- Alarm Receiver -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
 
+        <!-- Boot Receiver -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
+
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
+        <!-- Task Reminder Receiver -->
         <receiver
             android:name=".TaskAlarmReceiver"
             android:exported="false">
+
             <intent-filter>
                 <action android:name="com.nemo.ai.TASK_REMINDER" />
             </intent-filter>
         </receiver>
 
+        <!-- Morning Brief Service -->
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Floating Assistant Service -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Accessibility Service -->
         <service
             android:name=".NemoAccess"
             android:exported="true"
