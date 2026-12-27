@@ -275,24 +275,47 @@ object PanchangFetcher {
     }
 
     private fun parseTime(value: String): Long {
-        if (value.isBlank()) return 0L
-        val patterns = arrayOf(
-            "yyyy-MM-dd'T'HH:mm:ssXXX",
-            "yyyy-MM-dd'T'HH:mmXXX",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        )
-        for (pattern in patterns) {
-            try {
-                val parser = SimpleDateFormat(pattern, Locale.US).apply {
-                    timeZone = zone
-                    isLenient = false
-                }
-                parser.parse(value)?.let { return it.time }
-            } catch (_: Exception) {
-                // Try the next supported ISO timestamp shape.
-            }
+        val input = value.trim()
+        if (input.isBlank()) return 0L
+
+        val match = Regex(
+            """^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?$""",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(input) ?: return 0L
+
+        val date = match.groupValues[1]
+        val hourMinute = match.groupValues[2]
+        val seconds = match.groupValues[3].ifBlank { "00" }
+        val fraction = match.groupValues[4].padEnd(3, '0').take(3)
+        val rawZone = match.groupValues[5]
+
+        val normalizedZone = when {
+            rawZone.isBlank() -> ""
+            rawZone.equals("Z", true) -> "Z"
+            Regex("""[+-]\d{4}""").matches(rawZone) ->
+                rawZone.substring(0, 3) + ":" + rawZone.substring(3)
+            else -> rawZone
         }
-        return 0L
+
+        val normalized = "$date'T'$hourMinute:$seconds.$fraction$normalizedZone"
+
+        return try {
+            val hasExplicitZone = normalizedZone.isNotBlank()
+            val parser = SimpleDateFormat(
+                if (hasExplicitZone) "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"
+                else "yyyy-MM-dd'T'HH:mm:ss.SSS",
+                Locale.US
+            ).apply {
+                timeZone = if (hasExplicitZone) TimeZone.getTimeZone("UTC") else zone
+                isLenient = false
+            }
+
+            val position = java.text.ParsePosition(0)
+            val parsed = parser.parse(normalized, position)
+            if (parsed != null && position.index == normalized.length) parsed.time else 0L
+        } catch (_: Exception) {
+            0L
+        }
     }
 
     private fun timeText(value: String): String {
