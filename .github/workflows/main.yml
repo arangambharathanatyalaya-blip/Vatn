@@ -1,4 +1,3 @@
-
 name: Build Nemo APK
 
 on:
@@ -44,12 +43,18 @@ jobs:
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/assets/bubble.html
           test -f app/src/main/java/com/nemo/ai/MainActivity.kt
           test -f app/src/main/java/com/nemo/ai/OverlayService.kt
           test -f app/src/main/java/com/nemo/ai/Reminders.kt
           test -f app/src/main/java/com/nemo/ai/ClassSchedule.kt
           test -f app/src/main/java/com/nemo/ai/BallView.kt
+
+          # Check either HTML filename, preserving Linux case sensitivity.
+          if [ ! -f app/src/main/assets/Bubble.html ] && \
+             [ ! -f app/src/main/assets/bubble.html ]; then
+            echo "Bubble HTML file is missing."
+            exit 1
+          fi
 
           echo "Nemo project files verified."
 
@@ -62,10 +67,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           path = Path("app/src/main/AndroidManifest.xml")
-
           content = path.read_text(encoding="utf-8-sig")
 
-          # Remove duplicate XML declarations.
           content = re.sub(
               r'<\?xml\s+.*?\?>',
               '',
@@ -73,50 +76,43 @@ jobs:
               flags=re.IGNORECASE | re.DOTALL
           )
 
-          # Remove leading whitespace.
           content = content.lstrip()
 
-          # Add exactly one declaration.
           content = (
               '<?xml version="1.0" encoding="utf-8"?>\n'
               + content
           )
 
-          # Validate before saving.
           ET.fromstring(content)
-
           path.write_text(content, encoding="utf-8")
 
           print("Manifest repaired and validated.")
           PY
 
-      # 6. Validate all Android XML resources
+      # 6. Validate Android XML resources
       - name: Validate Android XML
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
 
-          folders = [
-              Path("app/src/main"),
-          ]
+          folder = Path("app/src/main")
 
-          for folder in folders:
-              for file in folder.rglob("*.xml"):
-                  content = file.read_text(encoding="utf-8-sig")
+          for file in folder.rglob("*.xml"):
+              content = file.read_text(encoding="utf-8-sig")
 
-                  try:
-                      ET.fromstring(content)
-                      print("Valid XML:", file)
-                  except ET.ParseError as error:
-                      raise SystemExit(
-                          f"XML ERROR in {file}: {error}"
-                      )
+              try:
+                  ET.fromstring(content)
+                  print("Valid XML:", file)
+              except ET.ParseError as error:
+                  raise SystemExit(
+                      f"XML ERROR in {file}: {error}"
+                  )
 
           print("All Android XML files validated.")
           PY
 
-      # 7. Install launcher icons from project root
+      # 7. Install launcher icons
       - name: Install Nemo launcher icons
         run: |
           set -e
@@ -134,22 +130,19 @@ jobs:
           fi
 
           if [ -f ic_launcher_round.png ]; then
-            cp ic_launcher_round.png \
-              "$RES/mipmap-nodpi/"
+            cp ic_launcher_round.png "$RES/mipmap-nodpi/"
           fi
 
           # Adaptive launcher icon XML
           if [ -f ic_launcher.xml ]; then
-            cp ic_launcher.xml \
-              "$RES/mipmap-anydpi-v26/"
+            cp ic_launcher.xml "$RES/mipmap-anydpi-v26/"
           fi
 
           if [ -f ic_launcher_round.xml ]; then
-            cp ic_launcher_round.xml \
-              "$RES/mipmap-anydpi-v26/"
+            cp ic_launcher_round.xml "$RES/mipmap-anydpi-v26/"
           fi
 
-          # Adaptive icon foreground
+          # Adaptive foreground
           if [ -f nemo_launcher_foreground.png ]; then
             cp nemo_launcher_foreground.png \
               "$RES/drawable-nodpi/"
@@ -158,15 +151,19 @@ jobs:
               "$RES/drawable-nodpi/nemo_launcher_foreground.png"
           fi
 
-          # Adaptive icon background
+          # Adaptive background
+          # Keep the original resource filename.
           if [ -f ic_launcher_background.xml ]; then
             cp ic_launcher_background.xml \
-              "$RES/values/nemo_launcher_background.xml"
+              "$RES/values/ic_launcher_background.xml"
           fi
 
-          echo "Nemo launcher resources prepared."
+          # Remove the duplicate generated background resource.
+          rm -f "$RES/values/nemo_launcher_background.xml"
 
-      # 8. Check launcher resources
+          echo "Launcher resources prepared."
+
+      # 8. Verify launcher resources
       - name: Verify launcher resources
         run: |
           set -e
@@ -176,32 +173,31 @@ jobs:
           test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
           test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
           test -f app/src/main/res/drawable-nodpi/nemo_launcher_foreground.png
-          test -f app/src/main/res/values/nemo_launcher_background.xml
 
           echo "Launcher resources verified."
 
-      # 9. Check HTML
+      # 9. Validate Nemo HTML
       - name: Validate Nemo HTML
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
-          files = [
+          candidates = [
+              Path("app/src/main/assets/Bubble.html"),
               Path("app/src/main/assets/bubble.html"),
-              Path("Nemo_bubble.html"),
           ]
 
-          for file in files:
-              if file.exists():
-                  content = file.read_text(encoding="utf-8")
+          file = next((p for p in candidates if p.exists()), None)
 
-                  if "<html" not in content.lower():
-                      raise SystemExit(
-                          f"Invalid HTML: {file}"
-                      )
+          if file is None:
+              raise SystemExit("Bubble HTML file not found.")
 
-                  print("HTML verified:", file)
+          content = file.read_text(encoding="utf-8")
 
+          if "<html" not in content.lower():
+              raise SystemExit(f"Invalid HTML: {file}")
+
+          print("HTML verified:", file)
           PY
 
       # 10. Build APK
